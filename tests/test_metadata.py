@@ -113,6 +113,54 @@ def test_every_version_the_prose_points_back_to_is_one_that_was_released():
                 f"CHANGELOG.md: {sorted(released)}")
 
 
+def test_the_docs_name_every_command_peerreview_has():
+    """A command list written out in prose falls behind the tuple, quietly.
+
+    ``check-fixes`` shipped and both documents went on naming two commands;
+    the example in ``docs/INTEGRATIONS.md`` asserted a documented set that no
+    longer covered ``CLI_COMMANDS``, so an integrator who copied it got a
+    failing assertion out of the doc. Each place that writes the commands out
+    is checked against the tuple itself.
+    """
+    from peerreviewagents.names import CLI_COMMANDS
+
+    for name in ("README.md", "docs/INTEGRATIONS.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert '`CLI_COMMANDS` is' in text or '| `CLI_COMMANDS` |' in text, (
+            f"{name} no longer documents CLI_COMMANDS at all")
+        printed = ", ".join(f'"{one}"' for one in CLI_COMMANDS)
+        assert f"({printed})" in text, (
+            f"{name} does not write the commands out as ({printed})")
+
+
+def test_the_integrations_doc_describes_the_code_check_fields_that_exist():
+    """The doc's own field names for a stage, against the stage's own record.
+
+    ``INTEGRATIONS`` said a silent code check carries "the reason" while the
+    record had no such field — the sentence was the agent row's — and it read
+    as if ``incomplete`` and ``incomplete_reason`` were top-level keys of
+    ``read_run`` rather than fields of ``code_check``. The fix was a ``reason``
+    on the record, which only stays true if the doc and the record are checked
+    against each other.
+    """
+    import inspect
+
+    from peerreviewagents import runs
+    from peerreviewagents.plugin.server import Run
+
+    text = (ROOT / "docs" / "INTEGRATIONS.md").read_text(encoding="utf-8")
+    fields = {'silent', 'checked', 'not_checked', 'incomplete', 'incomplete_reason', 'reason'}
+    written = inspect.getsource(Run.code_check_record) + inspect.getsource(Run.code_check_counts)
+    read_back = inspect.getsource(runs._code_check_reading)
+    for field in sorted(fields):
+        assert f"'{field}'" in written, f"the record no longer writes {field}"
+        assert f"'{field}'" in read_back, f"read_run no longer reads {field} back"
+    for field in sorted(fields):
+        assert f"`{field}`" in text, f"the doc never names code_check's {field}"
+    assert "fields of `code_check`" in text, (
+        "the doc no longer says these belong to code_check rather than to read_run itself")
+
+
 def test_the_integrations_doc_counts_the_tools_the_server_has():
     """A number in prose drifts the moment a tool is added, and silently.
 

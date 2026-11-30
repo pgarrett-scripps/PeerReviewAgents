@@ -215,6 +215,7 @@ if TYPE_CHECKING:  # Static tooling sees the real objects, not the fallback.
     from .runs import NotARunFolder, read_citation_ledger, read_fix_check, read_run
     from .runs import locate as locate_run
     from .scripted import (
+        CannedLookups,
         CheckRefused,
         ReaderRefused,
         ReviewRefused,
@@ -222,6 +223,7 @@ if TYPE_CHECKING:  # Static tooling sees the real objects, not the fallback.
         ScriptedRead,
         ScriptedReview,
         ToolRefused,
+        citation_judge,
         scripted_fix_check,
         scripted_read,
         scripted_review,
@@ -261,6 +263,8 @@ __all__ = [
     "ToolRefused",
     "ScriptedSlot",
     "NO_ANSWER",
+    "CannedLookups",
+    "citation_judge",
     "plugin_directory",
     "claude_code_version",
     "review_parser",
@@ -354,6 +358,11 @@ _LAZY = {
     # What a script is handed, and the one answer it cannot give by returning.
     "ScriptedSlot": (".scripted", "ScriptedSlot"),
     "NO_ANSWER": (".scripted", "NO_ANSWER"),
+    # And the citation lane with answers in it: canned lookups the run's own
+    # resolver reads, and a worker that judges what it resolved. Without them a
+    # fixture of that lane is either a live network or an empty table.
+    "CannedLookups": (".scripted", "CannedLookups"),
+    "citation_judge": (".scripted", "citation_judge"),
 }
 
 

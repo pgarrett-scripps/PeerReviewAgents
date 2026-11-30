@@ -440,10 +440,10 @@ launcher.
 | `peerreviewagents.workspace` | the workspace tools an app needs to write files the engine reads back: `digest`, `read_json`, `write_json`, `normalize_review`, `save_review`, `words`, `text_of` |
 | `plugin_directory()` | the `pra` plugin that ships inside this package, for `claude --plugin-dir` |
 | `claude_code_version()` | what `claude --version` prints, or `None` when Claude Code is not on this PATH |
-| `review_parser(prog=...)`, `report_parser(prog=...)` | the real parsers behind the two commands, for checking a wrapper's own options against them |
+| `review_parser(prog=...)`, `check_fixes_parser(prog=...)`, `report_parser(prog=...)` | the real parsers behind the commands, for checking a wrapper's own options against them |
 | `RUN_DIRECTORY`, `MANUSCRIPT_DIRECTORY` | `"review"` and `"manuscript"`, the two folders in a run |
 | `RUN_STATUSES`, `COMPLETE_STATUSES` | the statuses a run can record, and the two that mean it finished |
-| `CLI_COMMANDS` | `("review", "report")`, every command `peerreview` has |
+| `CLI_COMMANDS` | `("review", "check-fixes", "report")`, every command `peerreview` has |
 | `FINDING_SCHEMA_VERSION` | the schema every stored finding is stamped with |
 
 `review` returns the run's summary and prints nothing: `status`,
@@ -462,7 +462,8 @@ the command turns it into — `0` reviewed, `2` never started, `1` otherwise, an
 `plugin_directory()` and `claude_code_version()` are the two preconditions a
 wrapper checks before offering a review: the plugin that ships in this package,
 and the Claude Code the review runs on (`None` when it is not installed, not an
-exception). `CLI_COMMANDS`, `review_parser` and `report_parser` are for checking
+exception). `CLI_COMMANDS`, `review_parser`, `check_fixes_parser` and
+`report_parser` are for checking
 a wrapper against the commands rather than running one: compare your own
 documented options against the real parsers, and an option added here shows up
 as a difference instead of as an option your wrapper silently drops.

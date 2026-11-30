@@ -3550,8 +3550,14 @@ def resolve(ledger, lookups, limit=0, retry=True, wait=RETRY_WAIT_SECONDS, patie
         if not patience.wait(retry_after):
             break
     # Asked after the loop, so that a pass which left rows owed for any reason
-    # reports the network it met rather than the branch it took.
-    offline = bool(remaining) and lookups.unreachable()
+    # reports the network it met rather than the branch it took. It is asked of
+    # the lookups alone and not of what is still owed: a pass run with
+    # `retry=False` leaves nothing owed — every row was attempted once and
+    # recorded — and a lane that reached no host on any of those attempts is
+    # still a lane that reached no host. Reading `remaining` into it recorded
+    # `hosts_reached: True` for that pass, and the stage then rendered as a
+    # finished one.
+    offline = lookups.unreachable()
     unchecked_reason = ((NO_NETWORK_REASON if offline else patience.why(retry_after))
                         if remaining else None)
     totals = counts(ledger)
@@ -4370,6 +4376,18 @@ def problems(totals):
                         (f', the next of them not due for another {due} second(s) that the run '
                          'did not wait out' if due else ' that the run never took up again'))
                      + ', so those rows are counted as unchecked rather than answered')
+    elif resolve.get('hosts_reached') is False:
+        # The lane reached no host at all, and the stage recorded itself as
+        # done anyway: every row was attempted once, nothing answered, and
+        # nothing is owed another attempt. The line above cannot say it — there
+        # are no rows owed — and the counts alone read as the indexes having
+        # been asked and having answered. A lane that reached no host is never
+        # rendered as a finished one. `is False` and not falsiness: a stage
+        # record written before the key existed says nothing about the network,
+        # and "not recorded" is not "no host answered".
+        lines.append('no lookup host could be reached for the reference lookups, so the states '
+                     'in the table are this run not reaching an index rather than an answer '
+                     'about those works')
     if totals.get('not_located'):
         lines.append(f"{totals['not_located']} reference(s) are listed in neither Crossref nor "
                      'Europe PMC, and much of the literature is in neither, so this is weak '

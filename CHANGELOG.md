@@ -83,6 +83,30 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   rows carry it, `REVIEW.md` names the file beside the line, and the stamp is
   `review-issues-v4`.
 
+- **The run manifest hashes this package's own code itself, so nothing has to
+  be injected into it.** `manifest['code']` carries all four prefixes a run is
+  made of — `plugin/` (the plugin tree that ships inside the package, which is
+  what `peerreview` hashes with no `--plugin-dir` given), `agents/` (the
+  instruction text every slot was given), `engine/` and `plugin-python/` — each
+  file by digest. The agent definitions and the Python moved out of the plugin
+  folder when the orchestrator replaced the workflow scripts, and for the
+  release where only the plugin tree was hashed an integrator that wanted the
+  provenance complete had to point the run at a tree of its own. That helper is
+  no longer needed, and a wrapper that still sets `--plugin-dir` is naming a
+  fourth copy rather than filling a gap.
+- **The run total `runtime['tokens_total']` counts a different thing than it
+  did in 0.9, under the same name** — a breaking change for anything that
+  stores it. It is the sum of every agent's cumulative session spend now; up to
+  0.9 the figure the harness reported per agent, and therefore the run total
+  built from it, was the widest single call. The name did not change, so
+  nothing breaks loudly: the same review reports several times the number it
+  used to, and a chart that plots stored runs beside new ones steps at this
+  release with no spending behind it. The per-agent field *was* renamed —
+  `tokens` is `tokens_cumulative`, with `tokens_peak_context` beside it as the
+  field that compares with a 0.9 run — and there is no equivalent for the run
+  total: compare runs from before this release against each other, or add up
+  `tokens_peak_context` yourself.
+
 ### Added
 
 - **The citations lane can be run with no network from a scripted call.**
@@ -94,6 +118,26 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `hosts_reached: false` and the reason, and `read_run`'s citation `problems`
   says it. The reviewers' own source fetches are offline in the same run, so
   nothing in it goes out.
+- **The citations lane can also be run with answers in it.**
+  `peerreviewagents.CannedLookups` is a public table of lookup answers handed
+  to one run as `scripted_review(..., lookups=table)`, at the seam `offline=`
+  uses, so the engine's own resolver asks Crossref, the agency index, the DOI
+  resolver and Europe PMC in its own order, decides what each answer means and
+  caches each body under `citations/lookups/`. `resolved(doi, title, …)` is a
+  work the indexes hold, with `abstract=`, `pmcid=` and `full_text=` as the
+  publisher text a verdict is judged against; `unregistered(doi)` is the one
+  answer that reads as `exists: "no"`; `not_located(doi=…, title=…)` is every
+  index answering and none listing the work, which is also the default for a
+  work the table does not hold, so a forgotten entry can never become the
+  stronger `no`. `lookups=` and `offline=True` are refused together.
+  `peerreviewagents.citation_judge` is the other half, a `citation-worker`
+  script that quotes the stored source text, and `references=[…]` (rows shaped
+  like `scripted.REFERENCE`) is the bibliography the ledger is built over, for
+  a fixture about a *printed* detail the PDF on disk does not print. Before
+  this, a consumer could build the lane reaching nothing and the lane reaching
+  the live internet, and nothing in between: no fixture could hold a resolved
+  reference, an unregistered DOI, a not-located work, a `supports` verdict with
+  a passage, or cached publisher text.
 - **A run blocked at start-up because the runner is missing is one line of a
   scripted call.** `missing='claude is not installed'` on `scripted_review`,
   `scripted_fix_check` or `scripted_read` — behind it a `missing=` option on
@@ -649,6 +693,37 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A code check that stopped part way read as a clean one in the written
+  review.** The code-check section of `REVIEW.md` and `REVIEW.txt` is built
+  from its rows, and a check that answered nothing has none — so a stage that
+  went silent, or stopped with claims unchecked, left a review whose only
+  trace of it was an absent section, which renders the same as a check with
+  nothing to say. Both files now carry a short plain paragraph for that case,
+  naming which it was, the reason the stage left, and how many claims were
+  never checked. A citation lane that reached no host says so in the same
+  place: the `problems` line is written from `hosts_reached` rather than from
+  what was left owed, so a pass that took every reference once and could not
+  reach an index is a pass with a reason on it, not a table of "could not
+  check" states with nothing to explain them.
+- **A silent code check carries its own reason.** `read_run()['code_check']`
+  and the `code_check` record in `progress.json` gain a `reason` field: the
+  sentence saying the stage answered nothing where it was silent, and
+  `incomplete_reason` where it stopped part way. `docs/INTEGRATIONS.md` had
+  described this field for a release in which only the agent row held it, and
+  the doc described the better shape.
+- **The integration docs say what the code says.** `docs/INTEGRATIONS.md` and
+  `README.md` counted `names.CLI_COMMANDS` as two commands when it has held
+  three since `check-fixes` shipped — one of them inside an example assertion a
+  consumer could copy, which fails against the real list — named only two of
+  the three argument parsers, and read as if `incomplete` and
+  `incomplete_reason` were keys of `read_run` itself when they are fields of
+  its `code_check`.
+- **A scripted panel where every seat answers nothing is a run folder.** A
+  `'*'` script returning `NO_ANSWER` for every slot was reported to crash with
+  `AttributeError: 'NoneType' object has no attribute 'manifest'`; it does not
+  on this engine, on any arm — the run comes back blocked, with the stage it
+  stopped at and the reason named — and `tests/test_public_surface.py` now pins
+  that, so the case cannot regress into a raise.
 - **Two findings from one seat shared a ledger id.** The id a submission was
   stored under — `{slot}-{attempt}-{number}` — had `number` hardcoded to `1`,
   so every finding a reviewer filed came back as `core-1-1-1` on every arm, in

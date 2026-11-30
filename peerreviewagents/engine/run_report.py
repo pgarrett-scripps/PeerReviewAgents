@@ -372,6 +372,46 @@ def _escalation_blocks(document, rows):
     return blocks
 
 
+def _code_check_stopped(record):
+    """The plain line a code check that said nothing, or stopped part way, is owed.
+
+    The one thing the written review must never do is let an unfinished stage
+    read as a finished one. A lane that answered nothing files no rows, and a
+    section rendered from the rows alone was *absent* — so a page built from
+    REVIEW.md showed a run that was given code, planned the lane, and then said
+    not one word about it, which reads exactly like a review whose findings all
+    survived the code. The record carries the fact (``silent``), the count
+    (``not_checked``) and the sentence (``reason``), and this is them as a
+    line, before any verdict that was filed.
+
+    Empty for a lane that answered every claim it was handed, which is the
+    ordinary case and needs no notice.
+    """
+    silent = bool(record.get('silent'))
+    if not silent and not record.get('incomplete'):
+        return []
+    not_checked = record.get('not_checked')
+    not_checked = not_checked if isinstance(not_checked, int) and not isinstance(
+        not_checked, bool) else 0
+    reason = str(record.get('reason') or record.get('incomplete_reason') or '').strip()
+    # The record's own sentence is the first one, where it has one: it says
+    # which lane answered how much of what, and a lead-in written here would
+    # only say the same thing less exactly.
+    said = [reason] if reason else [
+        'the code check reported nothing, so no finding was read against the code'
+        if silent else 'the code check stopped part way through the findings it was handed']
+    if not_checked and (silent or not reason):
+        # The count, where the sentence does not already carry it. A lane that
+        # reported and ran short says "answered 3 of 11" in its own reason; one
+        # that said nothing says only that, so the number of findings left
+        # standing has to be printed beside it.
+        said.append(f'{not_checked} finding(s) that rested on a method were not checked against '
+                    'the code and stand exactly as their reviewers filed them')
+    return [('labeled', 'This stage did not finish',
+             ' '.join(one[0].upper() + one[1:] + ('' if one.endswith('.') else '.')
+                      for one in said))]
+
+
 def _code_check_blocks(document):
     """What reading the code did to the findings that rested on a method.
 
@@ -394,12 +434,16 @@ def _code_check_blocks(document):
         return []
     checks = issue_model.objects_in(record.get('checks'))
     over_cap = int(record.get('over_cap') or 0)
-    if not checks and not over_cap:
+    stopped = _code_check_stopped(record)
+    if not checks and not over_cap and not stopped:
         return []
-    blocks = [('heading2', 'Checked against the code'),
-              ('paragraph', 'Each finding below asserted how something was computed, sampled, '
-                            'filtered or selected. The code was read at the passage that decides '
-                            'it before the finding was allowed into this review.')]
+    blocks = [('heading2', 'Checked against the code')]
+    if checks:
+        blocks.append(('paragraph',
+                       'Each finding below asserted how something was computed, sampled, '
+                       'filtered or selected. The code was read at the passage that decides '
+                       'it before the finding was allowed into this review.'))
+    blocks += stopped
     titles = {'contradicted': 'Thrown out: the code does not do what the finding said',
               'confirmed': 'Confirmed by the code',
               'not-shown': 'The code does not settle it'}

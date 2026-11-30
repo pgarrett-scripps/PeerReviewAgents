@@ -372,6 +372,65 @@ def test_the_text_report_is_plain_text_within_the_width(run):
             assert len(line) <= (TABLE_WIDTH if index in tabular else WIDTH), line
 
 
+# -- a stage that did not finish --------------------------------------------
+
+
+def code_check(run, record):
+    """The run's issues document with *record* as its code-check stage."""
+    write(run / 'issues.json', {**ISSUES, 'code_check': record})
+
+
+def test_a_silent_code_check_has_a_section_of_its_own_in_both_reports(run):
+    """A lane that answered nothing used to leave no trace in the written review.
+
+    The section was rendered from the verdict rows alone, so a silent lane —
+    no rows — meant no heading, and a page built from REVIEW.md showed a run
+    that was given code and never mentioned it. That reads exactly like a
+    review whose method claims all survived the code.
+    """
+    code_check(run, {'cap': 12, 'silent': True, 'checked': 0, 'not_checked': 4,
+                     'incomplete': True, 'checks': [],
+                     'reason': 'the code check reported nothing, so no finding was read '
+                               'against the code and every one of them stands as its '
+                               'reviewer filed it'})
+    markdown, text = reports(run)
+
+    assert 'The code check reported nothing, so no finding was read against the code' in markdown
+    assert '4 finding(s) that rested on a method were not checked' in markdown
+    for page in (markdown, text):
+        assert 'Checked against the code' in page
+        assert 'did not finish' in page
+    # The paragraph about each finding below belongs to a lane that filed
+    # findings, and there are none to stand under it.
+    assert 'Each finding below asserted' not in markdown
+
+
+def test_a_code_check_that_stopped_part_way_prints_its_own_sentence(run):
+    """Incomplete and not silent: the record's reason carries the count itself."""
+    code_check(run, {'cap': 12, 'silent': False, 'checked': 2, 'not_checked': 3,
+                     'incomplete': True, 'checks': [],
+                     'reason': '3 method claim(s) were not read against the code: code-check '
+                               'answered 2 of 5, so the rest stand as their reviewers filed them'})
+    markdown, _ = reports(run)
+
+    assert '3 method claim(s) were not read against the code' in markdown
+    assert 'answered 2 of 5' in markdown
+    # Not twice: the sentence already says how many were left.
+    assert 'finding(s) that rested on a method' not in markdown
+
+
+def test_a_code_check_that_answered_everything_says_nothing_about_stopping(run):
+    """The ordinary case, which is owed no notice at all."""
+    code_check(run, {'cap': 12, 'silent': False, 'checked': 2, 'not_checked': 0,
+                     'incomplete': False, 'incomplete_reason': None, 'reason': None,
+                     'checks': []})
+    markdown, text = reports(run)
+
+    for page in (markdown, text):
+        assert 'did not finish' not in page
+        assert 'Checked against the code' not in page
+
+
 # -- the inputs -------------------------------------------------------------
 
 
