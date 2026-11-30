@@ -697,6 +697,81 @@ def test_a_host_that_answers_at_all_is_still_waited_out(tmp_path):
     assert answer['unchecked_reason'] != cl.NO_NETWORK_REASON
 
 
+def test_a_finished_pass_that_reached_no_host_still_says_so(tmp_path):
+    """A pass with nothing left owed is not a pass that asked an index anything.
+
+    ``retry=False`` takes every reference once and leaves nothing owed another
+    attempt, so the stage records itself done. Offline, that was the one shape
+    where the folder said *done* with ``hosts_reached: True`` and the problem
+    lines said nothing about the network at all: a reader of the written review
+    saw a reference table of "could not check" states and no reason for them,
+    which reads as the indexes having answered.
+    """
+    ledger = filled(tmp_path)
+    offline = Net(fail=('doi.org', 'crossref.org', 'ebi.ac.uk'))
+    answer = cl.resolve(ledger, lookups(tmp_path, offline), retry=False)
+
+    assert answer['remaining'] == 0
+    assert answer['hosts_reached'] is False
+    stage = answer['counts']['stages']['resolve']
+    assert stage['done'] is True and stage['hosts_reached'] is False
+    lines = cl.problems(cl.counts(ledger))
+    assert any('no lookup host could be reached' in line for line in lines)
+    assert not any('still owed an attempt' in line for line in lines)
+
+
+def test_a_pass_that_reached_an_index_says_nothing_about_the_network(tmp_path):
+    """The other arm: a host answered, so no line claims the run missed the network."""
+    net = Net([('/works/10.1234', crossref_work('10.1234/replay', TITLE, '2019')),
+               ('DOI%3A', europepmc([]))])
+    ledger = filled(tmp_path)
+    answer = cl.resolve(ledger, lookups(tmp_path, net), retry=False)
+
+    assert answer['hosts_reached'] is True
+    assert not any('no lookup host could be reached' in line
+                   for line in cl.problems(cl.counts(ledger)))
+
+
+def test_canned_lookups_are_answers_and_not_a_network_that_is_missing(tmp_path):
+    """The public fixture opener, against this module's own resolver.
+
+    :class:`peerreviewagents.CannedLookups` is the supported way for a
+    consumer to give this lane answers, and the line it has to hold is the one
+    this file's own table holds: an index that has nothing answers *404*, not a
+    connection error. A fixture whose misses were ``OSError`` would leave the
+    pass reading as a machine with no route out — ``hosts_reached: False``,
+    every reference "could not check" — which is the opposite of what a table
+    of answers is for.
+    """
+    from peerreviewagents.scripted import CannedLookups
+
+    canned = CannedLookups().unregistered('10.1234/replay')
+    store = lookups(tmp_path, canned)
+    answer = cl.resolve(filled(tmp_path), store, retry=False)
+
+    assert answer['hosts_reached'] is True
+    assert store.unreachable() is False
+    assert answer['counts']['not_found'] == 1
+    assert canned.urls and all(url.startswith('https://') for url in canned.urls)
+
+
+def test_canned_lookups_with_nothing_on_them_are_every_index_answering(tmp_path):
+    """A table with no entry for a work is "nobody lists it", not "no such work".
+
+    The default matters: a fixture that forgets to put a work on the table gets
+    ``not located``, which is a real work outside these indexes, and never the
+    much stronger ``exists: no``. Only the DOI resolver having no handle for a
+    printed DOI says that, which is :meth:`CannedLookups.unregistered`.
+    """
+    from peerreviewagents.scripted import CannedLookups
+
+    answer = cl.resolve(filled(tmp_path), lookups(tmp_path, CannedLookups()), retry=False)
+
+    assert answer['hosts_reached'] is True
+    assert (answer['counts']['not_located'], answer['counts']['not_found']) == (1, 0)
+    assert answer['counts']['could_not_check'] == 0
+
+
 def test_one_reference_that_raises_does_not_end_the_stage(tmp_path):
     """A row that throws is a row that could not be checked, not a dead stage.
 

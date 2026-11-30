@@ -630,14 +630,14 @@ Four names answer the questions a wrapper asks about the engine rather than
 about a run, so none of them needs a private module:
 
 ```python
-from peerreviewagents import (CLI_COMMANDS, claude_code_version,
+from peerreviewagents import (CLI_COMMANDS, check_fixes_parser, claude_code_version,
                               plugin_directory, report_parser, review_parser)
 
 if claude_code_version() is None:          # None, not an exception
     raise SystemExit("Claude Code is not installed on this PATH")
 plugin = plugin_directory()                # package data, not a checkout
 
-documented = {"review", "report", "doctor"}
+documented = {"review", "check-fixes", "report", "doctor"}
 assert documented >= set(CLI_COMMANDS), "a peerreview command this wrapper hides"
 options = {action.dest for action in review_parser()._actions}
 ```
@@ -646,8 +646,10 @@ options = {action.dest for action in review_parser()._actions}
 `claude --plugin-dir` is given, and what to assert the existence of before
 offering a review. `claude_code_version()` is what `claude --version` prints,
 or `None` when Claude Code is not on this PATH: the one precondition a review
-cannot do without. `CLI_COMMANDS` is `("review", "report")` and there is no
-third; `review_parser(prog=...)` and `report_parser(prog=...)` are the real
+cannot do without. `CLI_COMMANDS` is `("review", "check-fixes", "report")` —
+three, and the tuple is the list to check against rather than a count written
+down here; `review_parser(prog=...)`, `check_fixes_parser(prog=...)` and
+`report_parser(prog=...)` are the real
 parsers those commands run on, so a wrapper that documents its own options can
 diff them against these instead of against a copy that silently falls behind.
 Use `review_main` and `report_main` to *run* a command; these are for checking
@@ -815,10 +817,15 @@ copy rather than of the original file.
 #### What the code check answered
 
 `run["code_check"]` is the lane's second pass as the reader hands it over, and
-it is the same record `issues.json` publishes — `cap`, `checked`, `over_cap`,
+it is the same record `issues.json` publishes — `cap`, `checked`, `silent`,
+`not_checked`, `incomplete`, `incomplete_reason`, `reason`, `over_cap`,
 `counts` per verdict and `checks`, described field by field under
 [`issues.json` itself](#issuesjson-itself) below, with `CODE_CHECK_VERDICTS`
-the three words a row can carry. `None` means this run
+the three words a row can carry. **Those six words about a lane that stopped
+are fields of `code_check` and of nothing else** — `read_run` has no top-level
+`silent`, `incomplete` or `incomplete_reason`, and the ones with those names on
+`read_fix_check` are the *fix check's*, which is a different stage of a
+different command. `None` means this run
 had no code check at all: every run that was given no code, and every run
 written before the lane existed. **Read it from here rather than opening
 `issues.json`** — a run that stopped before the review was written has no
@@ -1025,7 +1032,18 @@ over a receipt, or one whose reviewer named the step it assumed in
 editor pools anything, and comes back `confirmed`, `contradicted` or
 `not-shown`. The key holds `cap` (the most findings the check is handed),
 `checked`, `over_cap` (how many qualified past the cap and were left exactly as
-their reviewers filed them), `counts` per verdict, and `checks`: one row per
+their reviewers filed them), `counts` per verdict, the five that say whether
+this was a whole pass —
+
+| field | what it says |
+| --- | --- |
+| `silent` | the lane filed no report at all: it answered nothing, or died before it could close. A lane that reported and settled nothing of its queue is **not** silent, and the two read the same in `checked`, which is why the fact is carried rather than inferred |
+| `not_checked` | the method claims the lane was handed and left unanswered. Those findings stand exactly as their reviewers filed them |
+| `incomplete` | whether `not_checked` is more than none, so a consumer has one boolean to branch on |
+| `incomplete_reason` | which slots answered how many of how many, in one sentence, or `None` |
+| `reason` | why this lane's answer is not a complete one, in one sentence to print: the silent sentence where the lane said nothing, `incomplete_reason` where it reported and left claims unanswered, `None` where it answered every claim it was handed |
+
+— and `checks`: one row per
 answer, with the finding it is about, the `code_evidence` that decides it —
 `path`, `start_line`, `end_line`, `text`, `sha256`, verified against the
 snapshot before it was stored — or the `searches` behind a `not-shown`, and the
@@ -2235,6 +2253,60 @@ run = read_run(folder)                 # or review.read(), which is the same
   is the fixture to render against. Each lookup also carries its own timeout —
   `citation_ledger.LOOKUP_TIMEOUT_SECONDS`, 8 seconds — so a host that accepts
   a connection and never answers costs that much and no more.
+- **The citations lane with answers in it is `lookups=CannedLookups()`.**
+  `offline=True` covers the lane reaching nothing; this covers it reaching
+  something, which is where every other state in the reference table lives. A
+  `CannedLookups` is an opener holding a table of works, handed to the run at
+  the same seam, and the answers go in at the transport — so the engine's own
+  resolver asks Crossref, the agency index, the DOI resolver, Europe PMC and
+  the archives in its own order, decides what each answer means, caches each
+  body under `citations/lookups/` and writes the table. It is not a second
+  implementation of the lane, which is the whole point: a fixture built this
+  way exercises the resolution rules rather than a copy of their conclusions.
+
+  ```python
+  from peerreviewagents import CannedLookups, citation_judge, scripted_review
+
+  lookups = (CannedLookups()
+             .resolved('10.1234/widgets', 'Reliable widget placement', year='2020',
+                       first_author='Ada Example', venue='Synthetic Journal',
+                       abstract='We placed widgets by the rule given below …',
+                       pmcid='PMC1234567', full_text='The placement rule was applied …')
+             .unregistered('10.5555/not-registered')
+             .not_located(title='Comparing repeated observations'))
+
+  review = scripted_review('paper.pdf', folder, {'citation-worker': citation_judge},
+                           arm='full-two-track', lookups=lookups,
+                           references=[{'label': '1', 'title': 'Reliable widget placement',
+                                        'year': '2020', 'first_author': 'Ada Example',
+                                        'doi': '10.1234/widgets'}, …])
+  ```
+
+  `resolved(doi, title, …)` is a work the indexes hold: it resolves, and
+  `abstract=` with `pmcid=` and `full_text=` is the publisher text the lane
+  stores as the source a worker is judged against. `unregistered(doi)` is the
+  DOI resolver holding no handle for that DOI, which is the *only* answer the
+  lane reads as `exists: "no"`. `not_located(doi=…, title=…)` is every index
+  answering and none carrying the work — also the default for anything the
+  table does not hold, so a forgotten entry is `not located` and never the much
+  stronger `no`. Each builder returns the object, so they chain, and holding
+  one work two contradictory ways raises where the fixture is written.
+  `lookups=` and `offline=True` are not given together: one is a network that
+  answers and the other is no network at all.
+
+  `citation_judge` is the other half — a `citation-worker` script that claims
+  every batch, quotes the stored source text and answers `supports` against
+  it, or `cannot tell` for a row with no source behind it. The passage is
+  checked against the stored text by the server, so a judged ledger from this
+  is one the real rules accepted.
+
+  `references=[…]` is the bibliography the ledger is built over, as dicts
+  shaped like `scripted.REFERENCE` (`label`, `title`, `year`, `first_author`,
+  `venue`, `doi`; an `id` and the printed `raw` line are filled in where you
+  give none, and the label is the marker the text prints). Given, it replaces
+  what the conversion read out of the PDF, so a fixture can be about a
+  *printed* detail — a DOI no registry holds, or a printed year the record
+  disagrees with — which the manuscript on disk may not print at all.
 - **A run blocked at start-up is `missing=`,** one line saying there is nothing
   to run the agents with, the way `claude` that is not installed is nothing:
   `scripted_review('paper.pdf', folder, missing='claude is not installed')` goes
@@ -2255,10 +2327,13 @@ run = read_run(folder)                 # or review.read(), which is the same
   only ever takes findings *out*, so a `code-check` seat that answers nothing
   leaves the review with every finding as its reviewer filed it rather than
   blocking the run — and `code_check` is then a row saying `silent: True` with
-  the reason, in the summary and from `read_run` both, because `checked: 0` is
+  the sentence on its own `reason`, in the summary and from `read_run` both,
+  because `checked: 0` is
   the same number for a lane that reported and settled nothing and for a lane
   that never reported at all. `None` there means the arm planned no code lane
-  at all.
+  at all. The written review says it too: REVIEW.md and REVIEW.txt carry a
+  **Checked against the code** section whose first line is that a stage stopped,
+  so a run rendered from the written review can never read as a clean pass.
 - The recorder writes the review in this process, as it does in a model run, so
   the folder a scripted run leaves has the shape a real one leaves: `issues.json`,
   `REVIEW.md`, the reports, and `runtime.json` with one row per agent carrying

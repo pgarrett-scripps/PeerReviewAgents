@@ -552,6 +552,190 @@ def test_a_scripted_review_can_run_the_citations_lane_with_no_network(tmp_path):
     assert srv.STATE['opener'] is None
 
 
+# -- the citations lane with answers in it -----------------------------------
+#
+# `offline=True` covers the lane reaching nothing. The other half is a lane
+# that reaches something: a fixture of a *resolved* reference, a work no index
+# holds, a DOI that is not registered, and a use judged against a source. The
+# answers go in at the transport, so the engine's own resolver asks the
+# questions and decides what each answer means.
+
+ABSTRACT = ('We placed widgets by the rule given below and measured whether they held their '
+            'position across repeated trials, and they did so in every run we recorded.')
+FULL_TEXT = ('The placement rule was applied to each widget in turn, and the position of each '
+             'one was read off the same scale after every trial.')
+#: Three references: one the indexes hold, one whose DOI is not registered, and
+#: one nothing lists. The fixture PDF prints no DOI of its own, and a DOI that
+#: is not registered is only a claim the paper made if the paper printed it.
+REFERENCES = [
+    {'label': '1', 'title': 'Reliable widget placement', 'year': '2020',
+     'first_author': 'Ada Example', 'venue': 'Synthetic Journal', 'doi': '10.1234/widgets'},
+    {'label': '2', 'title': 'Reading a measurement scale', 'year': '2021',
+     'first_author': 'Ben Sample', 'venue': 'Synthetic Journal',
+     'doi': '10.5555/not-registered'},
+    {'label': '3', 'title': 'Comparing repeated observations', 'year': '2022',
+     'first_author': 'Clara Fixture', 'venue': 'A Book Nobody Indexed'},
+]
+#: One sentence that cites two of them, so the lane has uses to judge. The
+#: fixture's own text cites nothing.
+CITING = {'text': 'Widgets placed by the published rule hold their position across trials [1], '
+                  'and the scale is read the same way every time [2].',
+          'section': '3 Results', 'kind': 'paragraph'}
+
+
+def _canned():
+    """The three answers the references above are about."""
+    return (scripted.CannedLookups()
+            .resolved('10.1234/widgets', 'Reliable widget placement', year='2020',
+                      first_author='Ada Example', venue='Synthetic Journal',
+                      abstract=ABSTRACT, pmcid='PMC1234567', full_text=FULL_TEXT)
+            .unregistered('10.5555/not-registered')
+            .not_located(title='Comparing repeated observations'))
+
+
+def test_a_scripted_review_can_give_the_citations_lane_canned_lookup_answers(tmp_path):
+    """``lookups=``: the lane resolves, and every state in the table is reachable.
+
+    What a consumer could not build before. ``offline=True`` reaches nothing,
+    so every reference came out unchecked; leaving the lookups real reached the
+    live indexes, which is not a fixture. These answers go in where the
+    network's would, so the resolver asks Crossref, the agency index, the DOI
+    resolver and Europe PMC in its own order and writes what it made of them —
+    a resolved reference with the publisher's abstract and full text behind it,
+    a DOI no registry holds, and a work both indexes answered about and
+    neither listed.
+    """
+    folder = tmp_path / 'run'
+    lookups = _canned()
+
+    review = peerreviewagents.scripted_review(
+        FIXTURE, folder, {'citation-worker': scripted.citation_judge}, arm='full-two-track',
+        lookups=lookups, references=REFERENCES, pieces=[CITING])
+
+    assert review.status == 'complete'
+    ledger = peerreviewagents.read_citation_ledger(folder)
+    resolved = {row['label']: row['resolution'] for row in ledger['references']}
+    # One of each, by the route the engine takes to it: the printed DOI
+    # answered, the DOI resolver holding no handle for it, and two title
+    # searches that came back empty.
+    assert resolved['1']['exists'] == 'yes'
+    assert resolved['1']['method'] == 'doi'
+    assert resolved['1']['record']['title'] == 'Reliable widget placement'
+    assert resolved['1']['record']['year'] == '2020'
+    assert resolved['2']['exists'] == 'no'
+    assert resolved['2']['method'] == 'doi-unregistered'
+    assert resolved['2']['printed_doi_registered'] is False
+    assert resolved['3']['exists'] == 'not located'
+    assert resolved['3']['method'] == 'title-search'
+
+    counts = ledger['counts']
+    assert (counts['resolved'], counts['not_found'], counts['not_located']) == (1, 1, 1)
+    assert counts['with_abstract'] == counts['with_full_text'] == 1
+    # The lane was asked and answered: hosts reached, and nothing unchecked.
+    stages = json.loads((review.review / 'citations' / 'stages.json').read_text(
+        encoding='utf-8'))
+    assert stages['resolve']['hosts_reached'] is True
+    assert stages['resolve']['remaining'] == 0
+    assert stages['resolve']['unchecked_reason'] is None
+    # Every answer went through the transport, so the bodies are cached in the
+    # run folder the way a live lookup's are — including the publisher text,
+    # which is what the next stage reads a passage out of.
+    assert stages['resolve']['lookups'] == len(lookups.urls) > 0
+    cached = [path.read_text(encoding='utf-8')
+              for path in (review.review / 'citations' / 'lookups').glob('*')]
+    assert any(ABSTRACT in body for body in cached), 'the abstract was not cached'
+    assert any(FULL_TEXT in body for body in cached), 'the full text was not cached'
+    # And the opener is the run's: the process is as it was.
+    assert srv.STATE['opener'] is None
+
+
+def test_a_canned_source_is_what_a_citation_verdict_is_judged_against(tmp_path):
+    """A ``supports`` verdict with a passage, which no fixture could reach by hand.
+
+    The passage is checked against the source text the ledger stored — the
+    publisher's abstract and the open-access body, as this run's own lookups
+    cached them — so a verdict with a quotation in it is evidence that the lane
+    held the text, handed it to a worker and accepted the worker's quote of it.
+    A use whose reference resolved to nothing can only be ``cannot tell``, and
+    is.
+    """
+    folder = tmp_path / 'run'
+
+    peerreviewagents.scripted_review(
+        FIXTURE, folder, {'citation-worker': scripted.citation_judge}, arm='full-two-track',
+        lookups=_canned(), references=REFERENCES, pieces=[CITING])
+
+    ledger = peerreviewagents.read_citation_ledger(folder)
+    uses = {row['reference_id']: row for row in ledger['uses']}
+    assert set(uses) == {'r1', 'r2'}
+    supported = uses['r1']
+    assert supported['verdict'] == 'supports'
+    assert supported['source_kind'] == 'abstract and full text'
+    assert supported['passage'] in f'{ABSTRACT} {FULL_TEXT}'
+    assert len(supported['passage']) >= citation_ledger.MIN_PASSAGE
+    assert uses['r2']['verdict'] == 'cannot tell'
+    assert uses['r2']['passage'] is None
+
+    counts = ledger['counts']
+    assert (counts['uses_judged'], counts['supported'], counts['cannot_tell']) == (2, 1, 1)
+    assert counts['uses_unjudged'] == 0
+    assert ledger['complete'] is True
+
+
+def test_canned_lookups_and_an_offline_run_are_not_given_together(tmp_path):
+    """One is a network that answers and the other is no network at all."""
+    with pytest.raises(ValueError, match='not both'):
+        peerreviewagents.scripted_review(FIXTURE, tmp_path / 'run', arm='full-two-track',
+                                         lookups=_canned(), offline=True)
+
+    assert not (tmp_path / 'run').exists(), 'the run was refused before it was opened'
+
+
+def test_canned_lookups_refuse_to_hold_one_work_two_ways():
+    """A fixture that says a work both exists and does not is a fixture bug.
+
+    The table is what the run's answers come from, so a second entry for the
+    same DOI with the opposite meaning would quietly decide what the test is
+    about. It raises where the fixture is written instead.
+    """
+    lookups = scripted.CannedLookups().resolved('10.1234/widgets', 'Reliable widget placement')
+
+    with pytest.raises(ValueError, match='already canned'):
+        lookups.unregistered('10.1234/widgets')
+    with pytest.raises(ValueError, match='already canned'):
+        lookups.not_located(doi='10.1234/widgets')
+    with pytest.raises(ValueError, match='already canned'):
+        lookups.not_located(title='Reliable widget placement')
+    with pytest.raises(ValueError, match='not a DOI'):
+        lookups.resolved('not a doi at all', 'A title')
+
+
+def test_the_canned_bibliography_is_the_one_the_ledger_is_built_over(tmp_path):
+    """``references=`` replaces what the conversion read, labels and all.
+
+    The fixture PDF prints three references and no DOI, so a test about a
+    printed DOI — the only route to ``exists: 'no'`` — needs its own reference
+    list. It is the real bibliography: written into the draft the Read stage
+    seals, so the ledger, the report and the markers in the text all read the
+    same list.
+    """
+    folder = tmp_path / 'run'
+
+    peerreviewagents.scripted_review(FIXTURE, folder, arm='full-two-track',
+                                     lookups=_canned(), references=REFERENCES)
+
+    written = json.loads((folder / names.MANUSCRIPT_DIRECTORY / 'references.json').read_text(
+        encoding='utf-8'))
+    rows = written['references'] if isinstance(written, dict) else written
+    assert [row['label'] for row in rows] == ['1', '2', '3']
+    assert [row['id'] for row in rows] == ['r1', 'r2', 'r3']
+    assert rows[0]['doi'] == '10.1234/widgets'
+    # The printed line is assembled where the fixture gave none, because that
+    # is what a reader and the report quote.
+    assert 'Reliable widget placement' in rows[0]['raw'] and '[1]' in rows[0]['raw']
+    assert 'doi' not in rows[2], 'a reference that printed no DOI has no DOI field'
+
+
 def test_the_scripted_review_is_public_and_puts_back_the_run_it_found(tmp_path):
     """It is a top-level name, and the run attached before it is attached after."""
     assert peerreviewagents.scripted_review is scripted.scripted_review
@@ -641,6 +825,34 @@ def test_a_scripted_fix_check_is_blocked_at_start_up_by_the_same_runner(tmp_path
     # about the checks: the check is not incomplete, it never started.
     assert (read['checks'], read['checked'], read['read']) == ([], 0, None)
     assert read['incomplete'] is False
+
+
+def test_a_panel_where_every_seat_answers_nothing_is_still_a_run_folder(tmp_path):
+    """"The panel said nothing" is a run that happened, not a call that failed.
+
+    One script for every seat, and that script answers nothing: the reader does
+    not seal, no reviewer reports, the editor never runs. The folder is the
+    deliverable — a blocked run naming the stage that stopped it — and a
+    consumer's fixture of "nothing came back" is built from this, so the call
+    must return the folder rather than raise out of a half-built run.
+    """
+    folder = tmp_path / 'run'
+
+    review = peerreviewagents.scripted_review(FIXTURE, folder,
+                                              {'*': lambda slot: scripted.NO_ANSWER})
+
+    assert review.status == 'blocked'
+    assert 'returned nothing' in review.blocked_reason
+    assert 'core-1' in review.blocked_reason
+    assert review.review.is_dir()
+    assert (review.review / 'runtime.json').is_file()
+
+    run = read_run(folder)
+    assert (run['status'], run['blocked'], run['publishable']) == ('blocked', True, False)
+    assert run['findings'] == [] and run['issues'] == []
+    # The reports are written from a blocked folder too: the page a reader is
+    # shown says the run did not deliver a review, rather than being absent.
+    assert Path(run['reports']['markdown']).is_file()
 
 
 def test_a_start_up_refusal_that_is_not_the_missing_runner_still_raises(tmp_path):

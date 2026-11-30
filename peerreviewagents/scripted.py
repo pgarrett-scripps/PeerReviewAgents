@@ -102,15 +102,17 @@ by the engine rather than by hand.
 from __future__ import annotations
 
 import errno
+import io
 import json
 import re
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 from . import issues as issue_model
 from . import names
 from . import problems as problem_list
-from .engine import paper_base, paper_view
+from .engine import citation_ledger, paper_base, paper_view
 from .engine.ingest import DRAFT_FILE, convert_paper
 from .engine.storage import write
 from .plugin import runner as agent_runner
@@ -120,7 +122,8 @@ from .plugin import starter
 __all__ = ['scripted_read', 'ScriptedRead', 'ReaderRefused', 'PIECE',
            'scripted_fix_check', 'ScriptedFixCheck', 'CheckRefused',
            'scripted_review', 'ScriptedReview', 'ReviewRefused', 'ToolRefused',
-           'ScriptedSlot', 'DEFAULT_SCRIPTS', 'NO_ANSWER']
+           'ScriptedSlot', 'DEFAULT_SCRIPTS', 'NO_ANSWER',
+           'CannedLookups', 'REFERENCE', 'citation_judge']
 
 #: The keys a converter piece carries, with what a fixture usually leaves out.
 #: It mirrors the piece ``convert_paper`` writes — ``docs/INTEGRATIONS.md``
@@ -128,6 +131,37 @@ __all__ = ['scripted_read', 'ScriptedRead', 'ReaderRefused', 'PIECE',
 #: rest.
 PIECE = {'text': '', 'section': '', 'kind': 'paragraph', 'page': 1, 'bbox': None,
          'citations': [], 'table': None, 'source': 'text', 'page_mapping': 'converter'}
+
+#: The keys one entry of a ``references=`` list carries, with what a fixture
+#: usually leaves out. It mirrors one entry of ``references.json`` — the
+#: bibliography as a conversion writes it out, which is what the citation
+#: ledger is built over — so a fixture names a title and a DOI and gets the
+#: rest. The ``label`` is what the markers in the manuscript print, so a list
+#: given for a paper whose text cites ``[1]`` keeps that label on the reference
+#: those uses belong to.
+REFERENCE = {'id': '', 'label': '', 'raw': '', 'title': '', 'year': '',
+             'first_author': '', 'venue': '', 'doi': ''}
+
+
+def _reference(reference, index):
+    """One ``references=`` entry as a conversion would have written it out.
+
+    An id and a label where a fixture named neither — the label is the marker
+    the manuscript prints, so the nth reference is ``[n]`` unless the fixture
+    says otherwise — and the printed line itself, which is what a reader and
+    the report quote, assembled from the fields where it was not given. Empty
+    fields are dropped rather than written as blanks: a reference that printed
+    no DOI is one with no DOI field, not one whose DOI is the empty string.
+    """
+    row = {**REFERENCE, **dict(reference)}
+    row['id'] = str(row['id'] or f'r{index}')
+    row['label'] = str(row['label'] or index)
+    if not row['raw']:
+        row['raw'] = ' '.join(str(part) for part in (
+            f"[{row['label']}]", row['first_author'],
+            f"{row['title']}." if row['title'] else '',
+            f"{row['venue']}," if row['venue'] else '', row['year'], row['doi']) if part)
+    return {name: value for name, value in row.items() if value != ''}
 
 #: What a script returns to stand in for an agent that worked and then answered
 #: nothing. Returning ``None`` cannot mean that: almost every script returns
@@ -521,9 +555,71 @@ def citation_worker(slot):
 
     The ledger is a specialist's instrument, not a stage: a worker that judges
     nothing leaves rows unjudged and cannot hold a run open. A fixture that
-    wants a judged ledger scripts this slot itself.
+    wants a judged ledger scripts this slot itself, or passes
+    :func:`citation_judge`.
     """
     return {'judged': 0}
+
+
+#: How much of a source one quoted passage is. Long enough to be a clause —
+#: the ledger refuses a quote shorter than its own minimum — and short enough
+#: to read as a quotation rather than as the source pasted back.
+QUOTED = 240
+
+
+def citation_judge(slot):
+    """One citation worker that judges every row it is handed.
+
+    The other half of :class:`CannedLookups`: a reference the lane resolved
+    carries source text, and this quotes that source and answers ``supports``
+    against it — the one verdict a fixture cannot reach by hand, because the
+    passage is checked against the stored source by the server rather than
+    taken on trust. A row with no source text behind it is answered ``cannot
+    tell``, which is the only verdict such a row allows.
+
+    It is a fixture's judge and not a reviewer: it does not read the citing
+    sentence, so what it leaves behind is a judged ledger of known shape, not
+    an opinion about a paper. Pass it for the lane's seats::
+
+        scripted_review(paper, folder, {'citation-worker': citation_judge},
+                        arm='full-two-track', lookups=lookups)
+    """
+    judged = 0
+    # Bounded rather than `while True`: a batch is claimed on the rows it hands
+    # out, so the queue does drain, but a fixture's loop around a server call
+    # ends on a count of its own rather than on the server behaving.
+    for _ in range(100):
+        rows = slot.claim_citation_batch().get('rows') or []
+        if not rows:
+            break
+        for row in rows:
+            passage = _quotable(row)
+            if passage:
+                slot.submit_citation_verdict(row['row_id'], 'supports', passage=passage,
+                                             note='Quoted from the source text this row carries.')
+            else:
+                slot.submit_citation_verdict(
+                    row['row_id'], citation_ledger.NO_SOURCE_VERDICT,
+                    note='The ledger holds no abstract or full text for this reference.')
+            judged += 1
+    return {'judged': judged}
+
+
+def _quotable(row):
+    """A passage of one row's source text the ledger will accept, or ``''``.
+
+    The source's own words, measured the way the server measures them: the
+    section labels in the stored text are this engine's and not the source's,
+    so the text is taken through the engine's own reading of the window rather
+    than off the row's string.
+    """
+    body = citation_ledger.source_body(row)
+    if not body:
+        return ''
+    if len(body) <= QUOTED:
+        return body
+    cut = body[:QUOTED]
+    return cut.rsplit(' ', 1)[0] if ' ' in cut else cut
 
 
 #: The script each role runs where a caller names none, by the role the server
@@ -881,7 +977,8 @@ def scripted_fix_check(paper, folder, problems, scripts=None, *, title='', suppl
 
 
 def scripted_review(paper, folder, scripts=None, *, title='', supplements=None,
-                    reviewers=1, arm='reviewers-only', missing='', offline=False, **plan):
+                    reviewers=1, arm='reviewers-only', missing='', offline=False,
+                    lookups=None, references=None, **plan):
     """Run a review on *paper* in *folder* with a script in every seat.
 
     *scripts* is ``{key: script}``, where a script is one callable taking its
@@ -953,11 +1050,29 @@ def scripted_review(paper, folder, scripts=None, *, title='', supplements=None,
     firewall, spent minutes of its own on a lane that was never going to
     answer.
 
+    ``lookups=`` is the other way to cover that lane: a
+    :class:`CannedLookups`, which answers the reference lookups off a table a
+    fixture builds rather than off a network, so the lane *resolves* — a
+    reference with a title and a year, a work no index holds, a DOI that is not
+    registered, an abstract and a full text a worker can quote. The answers go
+    in at the transport, so the run's own resolver asks the questions and
+    decides what each answer means. ``lookups=`` and ``offline=True`` are not
+    given together: one is a network that answers and the other is no network
+    at all.
+
+    ``references=`` is the bibliography the ledger is built over, as a list of
+    dicts shaped like :data:`REFERENCE` — a title, a label, a year, a DOI. A
+    fixture needs it where what it is about is a *printed* detail: a DOI the
+    paper printed and no registry holds, say, or a printed year the record
+    disagrees with. Given, it replaces what the conversion read out of the
+    manuscript, and the markers in the text attach to it by label.
+
     Returns a :class:`ScriptedReview`.
     """
     return _run(paper, folder, ScriptedReview, ReviewRefused, scripts,
                 title=title, supplements=supplements, reviewers=reviewers, arm=arm,
-                missing=missing, offline=offline, **plan)
+                missing=missing, offline=offline, lookups=lookups,
+                references=references, **plan)
 
 
 def _no_network(request, timeout=None):
@@ -973,8 +1088,303 @@ def _no_network(request, timeout=None):
     raise urllib.error.URLError(OSError(errno.ENETUNREACH, 'Network is unreachable'))
 
 
+#: An arXiv answer with no entries in it: a feed that came back and held
+#: nothing, which is what an index that was asked and found nothing looks like.
+EMPTY_FEED = '<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">' \
+             '<title>arXiv Query</title></feed>'
+#: One archive answer, as the open-access mirrors give it: JATS with a body.
+#: The lane reads the ``<body>`` alone — front matter is not full text — so a
+#: canned full text is wrapped in one.
+ARCHIVE = '<?xml version="1.0" encoding="UTF-8"?>\n<article><front/><body><p>{body}</p></body>' \
+          '</article>'
+
+
+class CannedLookups:
+    """Canned answers for the reference lookups a run's citation lane makes.
+
+    An opener, in the shape :mod:`urllib` openers take, handed to a scripted
+    run as ``lookups=``::
+
+        from peerreviewagents import CannedLookups, citation_judge, scripted_review
+
+        lookups = CannedLookups().resolved(
+            '10.1234/widgets', 'Reliable widget placement', year=2020,
+            first_author='Ada Example', venue='Synthetic Journal',
+            abstract='Widgets placed by the rule below held their position …',
+            pmcid='PMC1234567', full_text='The body of the article, as an archive holds it …')
+
+        review = scripted_review(paper, folder, {'citation-worker': citation_judge},
+                                 arm='full-two-track', lookups=lookups)
+
+    Nothing opens a socket, and nothing here is a second implementation of the
+    lane. The answers go in where the network's would — the run's own resolver
+    asks the questions, reads the bodies, decides what each answer means,
+    caches each one in the run folder and writes the table — so a fixture built
+    on this exercises the resolution rules themselves rather than a copy of
+    their conclusions.
+
+    A work this holds is one the indexes hold: Crossref answers its record for
+    the DOI and for a bibliographic title search, the DOI resolver answers that
+    the DOI resolves, and Europe PMC answers the article, its ``pmcid`` and its
+    open-access full text. The lane resolves the reference, compares what the
+    paper printed against the record, and stores the abstract and the full text
+    as the source text a citation worker is then handed — which is what a
+    ``supports`` verdict with a quoted passage needs.
+
+    A DOI or title it does not hold is a work every index was asked about and
+    none carried: 404 from Crossref and from its agency index, an empty title
+    search at both indexes, and a DOI that resolves. That is ``not located`` —
+    a real work outside these indexes, which is what a book, a standard or a
+    thesis is — and never ``exists: 'no'``. :meth:`not_located` says so
+    explicitly where a fixture means to.
+
+    :meth:`unregistered` is the other one: the DOI resolver answering that it
+    has no handle for that DOI, which is the only answer the lane reads as
+    "there is no such work". It needs the paper to have *printed* the DOI, so
+    the reference carrying it goes in ``references=``.
+
+    Every answer here is an HTTP answer, from a host that was reached and
+    replied. A run where nothing could be reached at all is ``offline=True``
+    instead, and the two are not given together.
+    """
+
+    def __init__(self):
+        self._works = []
+        self._unregistered = set()
+        self._absent = set()
+        #: Every URL that was asked for, in order, so a test can hold the lane
+        #: to the questions it says it asks.
+        self.urls = []
+
+    def __repr__(self):
+        return (f'<{type(self).__name__} {len(self._works)} work(s), '
+                f'{len(self._unregistered)} unregistered DOI(s)>')
+
+    # --- what the indexes hold ---------------------------------------------
+
+    def resolved(self, doi, title, *, year='', first_author='', venue='',
+                 kind='journal-article', abstract='', pmcid='', full_text=''):
+        """Hold one work the indexes carry, and answer every leg about it.
+
+        *doi* and *title* are what Crossref answers with, and what the lane
+        compares the paper's printed details against: a reference that prints a
+        different year than *year* is resolved *and* mismatched, which is the
+        reading a fixture of a wrong reference needs.
+
+        ``abstract=`` is the source text the row carries, and ``pmcid=`` with
+        ``full_text=`` the open-access body beside it — Europe PMC answers the
+        article as open access, and the archive answers that text, so the row's
+        stored source is an abstract and a full text exactly as a live run's
+        would be. The passage a worker quotes has to be in one of them.
+
+        Returns ``self``, so these chain.
+        """
+        key = self._key(doi)
+        name = citation_ledger.normal(title)
+        if not name:
+            raise ValueError('A canned work needs the title an index holds for it')
+        if key in self._unregistered or ('doi', key) in self._absent or (
+                'title', name) in self._absent:
+            raise ValueError('That work is already canned as one no index holds: ' + key)
+        work = {'doi': key, 'title': str(title).strip(), 'name': name, 'year': str(year or ''),
+                'first_author': str(first_author or ''), 'venue': str(venue or ''),
+                'kind': str(kind or 'journal-article'), 'abstract': str(abstract or ''),
+                'pmcid': str(pmcid or '').upper(), 'full_text': str(full_text or '')}
+        if work['full_text'] and not work['pmcid']:
+            raise ValueError('A canned full text needs the pmcid the archive holds it under')
+        self._works = [one for one in self._works if one['doi'] != key] + [work]
+        return self
+
+    def unregistered(self, doi):
+        """Hold one DOI the DOI resolver has no handle for: ``exists: 'no'``.
+
+        The strongest thing the table says, and the only answer that makes it:
+        Crossref has no record, no agency has registered the DOI, the resolver
+        has no handle for it, and a title search finds nothing. The paper has
+        to have printed the DOI for the lane to ask — a DOI it did not print is
+        not its claim — so the reference carrying it goes in ``references=``.
+
+        Returns ``self``.
+        """
+        key = self._key(doi)
+        if any(one['doi'] == key for one in self._works):
+            raise ValueError('That DOI is already canned as a work an index holds: ' + key)
+        self._unregistered.add(key)
+        return self
+
+    def not_located(self, doi='', title=''):
+        """Say plainly that every index answered and none carried this work.
+
+        The default for a DOI or a title nothing here holds, written down: a
+        fixture that means ``not located`` says so rather than relying on an
+        absence, and a later :meth:`resolved` of the same work raises instead
+        of quietly changing what the fixture is about.
+
+        Returns ``self``.
+        """
+        if doi:
+            key = self._key(doi)
+            if any(one['doi'] == key for one in self._works) or key in self._unregistered:
+                raise ValueError('That DOI is already canned as something else: ' + key)
+            self._absent.add(('doi', key))
+        name = citation_ledger.normal(title) if title else ''
+        if name:
+            if any(one['name'] == name for one in self._works):
+                raise ValueError('That title is already canned as a work an index holds')
+            self._absent.add(('title', name))
+        if not doi and not name:
+            raise ValueError('Name the DOI or the title no index holds')
+        return self
+
+    @staticmethod
+    def _key(doi):
+        """One DOI as the lane will put it in a URL, which is how it is keyed."""
+        key = citation_ledger.clean_doi(doi)
+        if not key:
+            raise ValueError('That is not a DOI this version will look up: ' + str(doi)[:80])
+        return key
+
+    # --- the opener --------------------------------------------------------
+
+    def __call__(self, request, timeout=None):
+        """One lookup, answered off the table. No socket is opened.
+
+        The signature is the transport's: a :class:`urllib.request.Request` and
+        the timeout the lane bounds it with, answered with a readable body or
+        raised as an :class:`urllib.error.HTTPError`, which is what the real
+        opener does and what the lane's statuses are read off.
+        """
+        url = getattr(request, 'full_url', str(request))
+        self.urls.append(url)
+        answer = self._answer(url)
+        if answer is None:
+            # A host that answered, with nothing there. Not an `OSError`: that
+            # is a host that could not be reached, and a run where nothing can
+            # be reached is `offline=True` rather than a table of answers.
+            raise urllib.error.HTTPError(url, 404, 'Not Found', None, None)
+        status, payload = answer
+        body = io.BytesIO(payload.encode('utf-8') if isinstance(payload, str)
+                          else json.dumps(payload).encode('utf-8'))
+        if status != 200:
+            raise urllib.error.HTTPError(url, status, 'Not Found', None, body)
+        return body
+
+    def _answer(self, url):
+        """``(status, payload)`` for one URL, or ``None`` for a plain 404."""
+        parts = urllib.parse.urlsplit(url)
+        host, path = parts.netloc.casefold(), parts.path
+        query = urllib.parse.parse_qs(parts.query)
+        if host == 'doi.org' and path.startswith('/api/handles/'):
+            doi = urllib.parse.unquote(path[len('/api/handles/'):]).casefold()
+            if doi in self._unregistered:
+                # 404 *and* the code: the lane reads "no such DOI" off both,
+                # because a rate limiter in front of the resolver answers a
+                # status with whatever body it likes.
+                return 404, {'responseCode': citation_ledger.HANDLE_NOT_FOUND, 'handle': doi}
+            return 200, {'responseCode': citation_ledger.HANDLE_FOUND[0], 'handle': doi,
+                         'values': []}
+        if host == 'api.crossref.org':
+            return self._crossref(path, query)
+        if host == 'www.ebi.ac.uk':
+            return self._europepmc(path, query)
+        if host == 'eutils.ncbi.nlm.nih.gov':
+            return self._archive(''.join(query.get('id') or ()))
+        if host == 'export.arxiv.org':
+            return 200, EMPTY_FEED
+        return None
+
+    def _crossref(self, path, query):
+        """The record for a DOI, which agency registered it, or a title search."""
+        if path.startswith('/works/'):
+            rest = urllib.parse.unquote(path[len('/works/'):])
+            agency = rest.endswith('/agency')
+            work = self._work(doi=rest[:-len('/agency')] if agency else rest)
+            if work is None:
+                return None
+            if agency:
+                return 200, {'status': 'ok', 'message': {
+                    'DOI': work['doi'], 'agency': {'id': 'crossref', 'label': 'Crossref'}}}
+            return 200, {'status': 'ok', 'message': self._message(work)}
+        if path.rstrip('/') == '/works':
+            work = self._work(title=''.join(query.get('query.bibliographic') or ()))
+            return 200, {'status': 'ok',
+                         'message': {'items': [self._message(work)] if work else []}}
+        return None
+
+    def _europepmc(self, path, query):
+        """The article for a DOI or a title, and its open-access full text."""
+        stem = '/europepmc/webservices/rest/'
+        if not path.startswith(stem):
+            return None
+        rest = path[len(stem):]
+        if rest == 'search':
+            asked = ''.join(query.get('query') or ())
+            found = re.search(r'DOI:"([^"]+)"', asked)
+            work = (self._work(doi=found.group(1)) if found
+                    else self._work(title=asked))
+            hits = [self._hit(work)] if work else []
+            return 200, {'hitCount': len(hits), 'resultList': {'result': hits}}
+        if rest.endswith('/fullTextXML'):
+            return self._archive(urllib.parse.unquote(rest[:-len('/fullTextXML')]))
+        return None
+
+    def _archive(self, pmcid):
+        """The full text one archive holds for a ``PMC`` identifier, or nothing."""
+        wanted = str(pmcid or '').upper()
+        work = next((one for one in self._works
+                     if one['full_text'] and one['pmcid'] and one['pmcid'] == wanted), None)
+        if work is None:
+            return None
+        body = work['full_text'].replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        return 200, ARCHIVE.format(body=body)
+
+    def _work(self, doi='', title=''):
+        """The canned work one DOI or one title query names, or ``None``.
+
+        A title query is matched on the normalized title rather than on the
+        exact string, because the query the lane sends is the title squeezed
+        and cut at a word — and an index answers a near miss, which is why the
+        lane corroborates a search hit against the printed author and year.
+        """
+        if doi:
+            key = citation_ledger.clean_doi(doi)
+            return next((one for one in self._works if key and one['doi'] == key), None)
+        asked = citation_ledger.normal(title)
+        if len(asked) < citation_ledger.MIN_SEARCH_TITLE:
+            return None
+        return next((one for one in self._works
+                     if one['name'] in asked or asked in one['name']), None)
+
+    def _message(self, work):
+        """One canned work as a Crossref ``message``."""
+        names = work['first_author'].split()
+        message = {'DOI': work['doi'], 'title': [work['title']], 'type': work['kind'],
+                   'container-title': [work['venue']] if work['venue'] else []}
+        if names:
+            message['author'] = [{'given': ' '.join(names[:-1]), 'family': names[-1]}]
+        if work['year']:
+            message['issued'] = {'date-parts': [[int(work['year'])]]}
+        if work['abstract']:
+            message['abstract'] = work['abstract']
+        return message
+
+    def _hit(self, work):
+        """One canned work as a Europe PMC search hit, in its own field names."""
+        return {'source': 'MED', 'id': work['pmcid'] or work['doi'], 'doi': work['doi'],
+                'pmcid': work['pmcid'] or None, 'title': work['title'],
+                'authorString': (work['first_author'] + ' et al.'
+                                 if work['first_author'] else ''),
+                'firstPublicationDate': (work['year'] + '-01-01') if work['year'] else None,
+                'journalTitle': work['venue'], 'abstractText': work['abstract'],
+                # Open access is what lets the lane ask for the body at all, so
+                # it says so exactly where there is a body to ask for.
+                'isOpenAccess': 'Y' if work['full_text'] else 'N',
+                'pubTypeList': {'pubType': ['journal article']}}
+
+
 def _run(paper, folder, held, refusal, scripts, *, pieces=(), title='', supplements=None,
-         problems=None, tokens=1000, missing='', offline=False, **plan):
+         problems=None, tokens=1000, missing='', offline=False, lookups=None,
+         references=None, **plan):
     """One scripted run, start to finish, through the orchestrator.
 
     The whole of what the three helpers share: the draft pre-written where a
@@ -989,10 +1399,15 @@ def _run(paper, folder, held, refusal, scripts, *, pieces=(), title='', suppleme
 
     *offline* hands the server :func:`_no_network` as the opener every lookup
     goes through, for the length of this run and no longer: the previous opener
-    is put back afterwards, the way the attached run is.
+    is put back afterwards, the way the attached run is. *lookups* goes in at
+    the same seam and is the same arrangement with answers in it, so the two
+    are exclusive — a table of answers is not a machine with no route out.
     """
     paper, folder = Path(paper), Path(folder)
-    _prepare(paper, folder, pieces, title, supplements)
+    if lookups is not None and offline:
+        raise ValueError('offline=True is no network at all and lookups= is a network that '
+                         'answers: give one or the other, not both')
+    _prepare(paper, folder, pieces, title, supplements, references)
     seat = _Seat(scripts, refusal, tokens=tokens)
     runner = agent_runner.ScriptedRunner({'*': seat}, tokens=seat.tokens_for,
                                          missing=missing)
@@ -1005,6 +1420,8 @@ def _run(paper, folder, held, refusal, scripts, *, pieces=(), title='', suppleme
     srv.STATE['run'] = None
     if offline:
         srv.STATE['opener'] = _no_network
+    elif lookups is not None:
+        srv.STATE['opener'] = lookups
     try:
         if problems is None:
             summary = starter.review(str(paper), str(folder), runner=runner, **plan)
@@ -1028,21 +1445,29 @@ def _run(paper, folder, held, refusal, scripts, *, pieces=(), title='', suppleme
     return held(paper, folder, summary, seat)
 
 
-def _prepare(paper, folder, pieces, title, supplements):
+def _prepare(paper, folder, pieces, title, supplements, references=None):
     """Convert the paper into the run's workspace, where a fixture asked for that.
 
     A run converts the PDF itself, and reuses a draft that is already in the
     workspace rather than converting over it — which is what lets a fixture put
-    its own pieces, or its own title, in the draft the Read stage then reads. A
-    call that asks for none of that leaves the conversion to the run.
+    its own pieces, its own title or its own bibliography in the draft the Read
+    stage then reads. A call that asks for none of that leaves the conversion
+    to the run.
     """
     workspace = folder / names.MANUSCRIPT_DIRECTORY
     if (workspace / 'manifest.json').is_file():
         return  # Already sealed: this run plans no Read stage and no draft.
-    if not (pieces or title or supplements):
+    if not (pieces or title or supplements or references):
         return
     draft = convert_paper(str(paper), workspace, title=title or None,
                           supplements=supplements)
+    if references is not None:
+        # The bibliography the citation ledger is built over. Replaced rather
+        # than added to: what a fixture is about is the reference list it named,
+        # and a converted list beside it would be uses of references nobody
+        # wrote down.
+        draft['references'] = [_reference(one, index)
+                               for index, one in enumerate(references, start=1)]
     for piece in pieces:
         piece = {**PIECE, **dict(piece)}
         document = str(piece.get('document') or paper_base.MAIN_DOCUMENT)

@@ -448,6 +448,50 @@ def test_a_code_check_that_reported_is_not_silent_in_the_folder(tmp_path):
     assert read_run(tmp_path / 'run')['code_check']['silent'] is False
 
 
+def test_the_folders_code_check_carries_the_sentence_as_well_as_the_flags(tmp_path):
+    """``reason`` is one sentence an application can print, on the stage itself.
+
+    The flags say *what* happened and the counts say *how much*; neither is a
+    line a reader can be shown. The sentence was in what the call returned and
+    nowhere in the folder, so anything rendering from ``read_run`` had to write
+    its own — and the docs described a field that did not exist.
+    """
+    with_code(tmp_path, {'code-check': silent})
+
+    record = read_run(tmp_path / 'run')['code_check']
+    assert record['silent'] is True
+    assert 'stands as its reviewer filed it' in record['reason']
+    # The incomplete fields are the same stage's, and a lane that said nothing
+    # at all has no partial queue to report.
+    assert record['incomplete'] is False and record['incomplete_reason'] is None
+
+
+def test_a_silent_code_check_has_a_section_in_the_written_review(tmp_path):
+    """The run that is written, not the object that is returned.
+
+    A reader of REVIEW.md saw a two-track review with code in it and not one
+    word about the code check. An incomplete stage must never look like a
+    clean one.
+    """
+    with_code(tmp_path, {'code-check': silent})
+
+    run = read_run(tmp_path / 'run')
+    for key in ('markdown', 'text'):
+        page = Path(run['reports'][key]).read_text(encoding='utf-8')
+        assert 'Checked against the code' in page
+        assert 'did not finish' in page
+    assert 'stands as its reviewer filed it' in \
+        Path(run['reports']['markdown']).read_text(encoding='utf-8')
+
+
+def test_a_code_check_that_answered_leaves_no_such_notice(tmp_path):
+    """The other arm, so the section is about this run and not about the heading."""
+    with_code(tmp_path)
+
+    page = Path(read_run(tmp_path / 'run')['reports']['markdown']).read_text(encoding='utf-8')
+    assert 'did not finish' not in page
+
+
 def test_a_check_with_no_document_still_has_a_row_for_every_problem(tmp_path):
     """Every unchecked problem carries its reason, document or no document.
 

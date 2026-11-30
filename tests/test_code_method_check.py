@@ -589,6 +589,9 @@ def test_the_queue_is_capped_and_says_what_it_left_alone(tmp_path, code_folder):
                         'not_checked': 11,
                         'incomplete': True,
                         'incomplete_reason': progress['incomplete_reason'],
+                        # A stage that stopped part way carries one reason, and
+                        # for an incomplete check it is that same sentence.
+                        'reason': progress['incomplete_reason'],
                         'over_cap': 3,
                         'counts': {'confirmed': 1, 'contradicted': 0, 'not-shown': 0}}
     assert '11 method claim(s) were not read against the code' in progress['incomplete_reason']

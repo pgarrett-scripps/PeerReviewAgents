@@ -1714,6 +1714,14 @@ class Run:
         queue, past_cap = self.method_queue()
         checked = {verdict: [row for row in self.code_checks if row['verdict'] == verdict]
                    for verdict in CODE_CHECK_VERDICTS}
+        silent = not any(slot in self.agents and self.agents[slot].report
+                         for slot in self.code_check_slots)
+        incomplete_reason = (
+            f'{len(queue)} method claim(s) were not read against the code: '
+            + ', '.join(sorted(self.code_check_slots))
+            + ' answered ' + str(len(self.code_checks)) + ' of '
+            + str(len(queue) + len(self.code_checks))
+            + ', so the rest stand as their reviewers filed them') if queue else None
         return {
             'cap': MAX_CODE_CHECKS,
             'checked': len(self.code_checks),
@@ -1723,20 +1731,23 @@ class Run:
             # later says it too, because "the lane never reported" and "the
             # lane reported and settled nothing" read the same in the counts
             # and are not the same run.
-            'silent': not any(slot in self.agents and self.agents[slot].report
-                              for slot in self.code_check_slots),
+            'silent': silent,
             # The method claims the lane was handed and left unanswered. A
             # silent code check is not an absent one: the findings it would
             # have read against the code stand exactly as their reviewers
             # filed them, and this is the number that says so.
             'not_checked': len(queue),
             'incomplete': bool(queue),
-            'incomplete_reason': (
-                f'{len(queue)} method claim(s) were not read against the code: '
-                + ', '.join(sorted(self.code_check_slots))
-                + ' answered ' + str(len(self.code_checks)) + ' of '
-                + str(len(queue) + len(self.code_checks))
-                + ', so the rest stand as their reviewers filed them') if queue else None,
+            'incomplete_reason': incomplete_reason,
+            # Why this lane's answer is not a complete one, as one sentence an
+            # application can print: the lane said nothing, or it reported and
+            # left part of its queue unanswered. ``None`` on a lane that
+            # answered every claim it was handed. The counts say *how much* was
+            # not checked and this says *why*, which is the difference between
+            # a stage that rendered as clean and one that says it stopped.
+            'reason': ('the code check reported nothing, so no finding was read against the '
+                       'code and every one of them stands as its reviewer filed it'
+                       if silent else incomplete_reason),
             # What the cap left alone. These findings are exactly as their
             # reviewer filed them: unchecked is not cleared, and the number is
             # printed so nobody reads it as either.
@@ -1751,7 +1762,7 @@ class Run:
         return None if record is None else {
             key: record[key] for key in
             ('cap', 'silent', 'checked', 'not_checked', 'incomplete', 'incomplete_reason',
-             'over_cap', 'counts')}
+             'reason', 'over_cap', 'counts')}
 
     # -- fix check ----------------------------------------------------------
 

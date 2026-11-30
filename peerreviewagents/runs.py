@@ -799,6 +799,15 @@ def _code_check_reading(review, document, progress, problems):
         'not_checked': _count(record.get('not_checked')),
         'incomplete': bool(record.get('incomplete')),
         'incomplete_reason': record.get('incomplete_reason') or None,
+        # Why this check is not a complete one, in one sentence: the lane said
+        # nothing, or it reported and left part of its queue unanswered. The
+        # counts say how much went unchecked and this says why, so an
+        # application that renders a stage has a line to print rather than a
+        # silence to interpret. ``None`` on a lane that answered everything —
+        # and on a folder written before this key existed, which recorded no
+        # sentence of its own; the ``incomplete_reason`` it did record stands in
+        # where it has one.
+        'reason': (record.get('reason') or record.get('incomplete_reason') or None),
         # How many findings qualified past the cap. They are not cleared and
         # not thrown out: they are exactly as their reviewers filed them, and
         # the number is here so that nobody reads them as either.
