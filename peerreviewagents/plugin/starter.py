@@ -536,7 +536,8 @@ def settle_run():
     return version
 
 
-def review(pdf, out, reviewers=3, arm=DEFAULT_ARM, literature_cutoff=None, tracks=None,
+def review(pdf, out, reviewers=model_plan.DEFAULT_REVIEWERS, arm=DEFAULT_ARM,
+           literature_cutoff=None, tracks=None,
            per_agent_tokens=PER_AGENT_TOKENS, per_run_tokens=PER_RUN_TOKENS,
            wall_timeout=WALL_TIMEOUT, directory=None, cwd=None,
            reviewer_models=None, specialist_model=None, editor_model=None,
@@ -554,8 +555,8 @@ def review(pdf, out, reviewers=3, arm=DEFAULT_ARM, literature_cutoff=None, track
     and the run folder.
 
     ``reviewer_models`` is the ordered list the core reviewers are drawn from,
-    reviewer *i* running ``list[(i - 1) % len(list)]``; the default makes three
-    reviewers three different models. ``specialist_model`` and ``editor_model``
+    reviewer *i* running ``list[(i - 1) % len(list)]``; the default is two
+    reviewers on two different models. ``specialist_model`` and ``editor_model``
     are one model each. There is no recorder model: that slot's work is done in
     this process. ``citation_workers`` is how many
     workers judge the in-text citations against the sources the server
@@ -775,8 +776,9 @@ def build_parser(prog='peerreview review'):
     parser.add_argument('output', help='the run folder to write')
     parser.add_argument('--arm', default=DEFAULT_ARM, choices=list(REVIEWABLE_ARMS),
                         help='which study arm to run (default: %(default)s)')
-    parser.add_argument('--reviewers', type=int, default=3,
-                        help='core reviewers, where the arm does not fix it (default: 3)')
+    parser.add_argument('--reviewers', type=int, default=model_plan.DEFAULT_REVIEWERS,
+                        help='core reviewers, where the arm does not fix it '
+                             '(default: %(default)s)')
     parser.add_argument('--track', action='append', choices=list(SPECIALIST_TRACKS),
                         help='for the draft-check arm: a specialist track, repeatable')
     parser.add_argument('--literature-cutoff', default=None,

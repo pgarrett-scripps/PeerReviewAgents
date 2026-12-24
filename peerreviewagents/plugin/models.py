@@ -7,10 +7,10 @@ place that decides which:
 
 * **Core reviewers** take their model from an ordered list and reviewer *i*
   uses ``list[(i - 1) % len(list)]``. The default list is
-  ``claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5``, so one reviewer is
-  Sonnet, two are Sonnet and Opus, three add Haiku, and a fourth starts the
-  list again. ``revision-1`` is ``core-1`` revising its own findings, so it
-  takes ``core-1``'s model and never a different one.
+  ``claude-sonnet-5-6, claude-opus-5-6``, so one reviewer is Sonnet, the
+  default two are Sonnet and Opus, and a third starts the list again.
+  ``revision-1`` is ``core-1`` revising its own findings, so it takes
+  ``core-1``'s model and never a different one.
 * **Specialists** are one model, ``claude-sonnet-5-6``.
 * **The editor** is ``claude-fable-5-2``.
 * **The recorder** has no model and is not in here at all: it is a slot in the
@@ -69,7 +69,10 @@ ALIASES = {
 #: Every model this plugin knows how to ask for by its full name.
 KNOWN = tuple(sorted(ALIASES.values()))
 
-DEFAULT_REVIEWER_MODELS = ('claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5')
+DEFAULT_REVIEWER_MODELS = ('claude-sonnet-5-6', 'claude-opus-5-6')
+#: How many core reviewers a run has when the caller does not say: one reading
+#: per default model, so no model reads the paper twice.
+DEFAULT_REVIEWERS = len(DEFAULT_REVIEWER_MODELS)
 DEFAULT_SPECIALIST_MODEL = 'claude-sonnet-5-6'
 #: The reader that transcribes the manuscript against its own page images
 #: before any reviewer sees it. Sonnet because the whole job is reading

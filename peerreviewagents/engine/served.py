@@ -55,12 +55,28 @@ def fitting(rows, room: int = ROOM, depth: int = 2) -> list:
 
 def parts(rows, room: int = ROOM, depth: int = 2) -> list[list]:
     """*rows* in order, whole, in as few parts as fit. No rows is one empty part."""
-    rows, out = list(rows), []
-    while rows:
-        kept = fitting(rows, room, depth)
-        out.append(kept)
-        rows = rows[len(kept):]
-    return out or [[]]
+    return grouped_parts([[row] for row in rows], room, depth)
+
+
+def grouped_parts(groups, room: int = ROOM, depth: int = 2) -> list[list]:
+    """The rows of *groups* in order, whole, with each group in one part if a part can hold it.
+
+    A group that does not fit in what is left of a part starts the next one. A
+    group longer than a whole part runs on into the next.
+    """
+    out, used = [[]], 0
+    for group in groups:
+        sizes = [in_list(row, depth) for row in group]
+        if out[-1] and used + sum(sizes) > room >= sum(sizes):
+            out.append([])
+            used = 0
+        for row, size in zip(group, sizes):
+            if out[-1] and used + size > room:
+                out.append([])
+                used = 0
+            out[-1].append(row)
+            used += size
+    return out
 
 
 def some(problems, room: int = 30000) -> list:
@@ -78,4 +94,5 @@ def some(problems, room: int = 30000) -> list:
     return kept
 
 
-__all__ = ['ROOM', 'ROW_CHARACTERS', 'characters', 'in_list', 'fitting', 'parts', 'some']
+__all__ = ['ROOM', 'ROW_CHARACTERS', 'characters', 'in_list', 'fitting', 'parts',
+           'grouped_parts', 'some']

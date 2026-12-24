@@ -11,6 +11,29 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The default panel is two general reviewers, not three:**
+  `claude-sonnet-5-6` and `claude-opus-5-6`. The Haiku general reviewer is gone.
+  The six specialists, the citation workers and the editor are as they were, and
+  a caller can still ask for another count or other models.
+- **The report opens with the problems that matter.** `REVIEW.md` and
+  `REVIEW.txt` start with the verdict and a short list of the top issues, then
+  the review, then each reviewer's findings, and end with the citations and the
+  run and agents tables. A run that is incomplete, or failed in a way that
+  changes how far to trust it, says so in one line above all of that. The
+  citations section is always there, and says so when nothing was checked.
+- **A passage several members quote is printed once** in the report, at its
+  longest, under the list of members who cited it with their lines.
+  `issues.json` still holds every quote.
+- **The editor is shown which findings may be the same problem.**
+  `list_findings` puts findings side by side when they cite overlapping lines of
+  the same document and share some title words, each with a `suggested_group`
+  sentence saying it is only a suggestion. The rule is a simple starting point
+  that misses many duplicates. Nothing is merged, dropped or hidden, and the
+  editor still reads every finding and groups them as it judges best. The order
+  is random per run and fixed within one.
+- **The editor is asked for shorter issue statements,** about 120 words: what is
+  wrong, the evidence, what would fix it. Nothing is refused for its length. The
+  120-character limit on an issue's name is now stated where names are described.
 - **The reference lookups run side by side, and no longer wait five minutes to
   ask again.** Different indexes are asked at the same time, and each one within
   its own published limits: one Crossref request at a time, its searches a

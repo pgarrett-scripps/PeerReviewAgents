@@ -100,8 +100,8 @@ peerreview review manuscript.pdf run-output
 # A bare path means the same review.
 peerreview manuscript.pdf run-output
 
-# Five core reviewers instead of three.
-peerreview review manuscript.pdf run-output --reviewers 5
+# Three core reviewers instead of two, on three models.
+peerreview review manuscript.pdf run-output --reviewers 3 --reviewer-models sonnet,opus,haiku
 
 # One model per reviewer is the default; pin them all to one to compare arms.
 peerreview review manuscript.pdf run-output --reviewer-models sonnet
@@ -119,8 +119,8 @@ the review's options:
 
 | Flag | Default | What it changes |
 | --- | --- | --- |
-| `--reviewers` | `3` | Core reviewers, 1 to 8. They never see each other's findings |
-| `--reviewer-models` | `sonnet,opus,haiku` | Ordered; reviewer *i* takes the *i*-th, wrapping round |
+| `--reviewers` | `2` | Core reviewers, 1 to 8. They never see each other's findings |
+| `--reviewer-models` | `sonnet,opus` | Ordered; reviewer *i* takes the *i*-th, wrapping round |
 | `--specialist-model` | `claude-sonnet-5-6` | Every specialist |
 | `--editor-model` | `claude-fable-5-2` | The editor in chief |
 | `--arm` | `full-two-track` | Which agents run and in what order; see [`docs/study-arms.md`](docs/study-arms.md) |
@@ -136,8 +136,8 @@ the review's options:
 
 The core reviewers are deliberately different models: Stage A ran three of them
 on one model and they caught no more than one did, which is three readings by
-the same reader. So one reviewer is Sonnet, two are Sonnet and Opus, three are
-Sonnet, Opus and Haiku, and a fourth starts the list again; `revision-1` runs
+the same reader. So one reviewer is Sonnet, the default two are Sonnet and
+Opus, and a third starts the list again; `revision-1` runs
 on `core-1`'s model because it is `core-1` revising its own findings. A model
 your login cannot run is refused at start-up, naming the slot, the model and
 the flag — never quietly swapped for another. Nothing about models is gated on
@@ -229,7 +229,8 @@ leaves the run `blocked`: that is an outcome recorded in `runtime.json` and
   the major and moderate issues are the required changes in rank order, the
   minor ones are suggestions by category, and every finding belongs to an
   issue. `issues.json` is the source of truth and `REVIEW.md` is rendered from
-  it alone.
+  it alone. The page opens with the verdict and the problems that matter most;
+  the citations and the run's own tables come last.
 
 ### The code behind the paper
 
@@ -414,7 +415,7 @@ lifetime. The package has to be installed in the environment that shell uses.
 ```python
 from peerreviewagents import review, read_run
 
-run = review("manuscript.pdf", "run-output", reviewers=3)
+run = review("manuscript.pdf", "run-output")
 print(run["status"], run["tokens_total"], run["report"]["markdown"])
 
 summary = read_run("run-output")          # any run folder, finished or not

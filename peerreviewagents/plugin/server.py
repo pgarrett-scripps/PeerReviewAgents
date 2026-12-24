@@ -48,6 +48,7 @@ from ..engine import (
     paper_view,
     quotes,
     served,
+    suggested_groups,
 )
 from ..engine import coverage as area_coverage
 from ..engine import reader as engine_reader
@@ -2384,7 +2385,8 @@ def _model_disagreement(run, settled):
     return '; '.join(said)
 
 
-def ingest(pdf: str, out: str, reviewers: int = 3, arm: str = DEFAULT_ARM,
+def ingest(pdf: str, out: str, reviewers: int = model_plan.DEFAULT_REVIEWERS,
+           arm: str = DEFAULT_ARM,
            literature_cutoff: str = '', title: str = '', tracks: list = None,
            reviewer_models: list = None, specialist_model: str = '',
            editor_model: str = '',
@@ -2399,8 +2401,8 @@ def ingest(pdf: str, out: str, reviewers: int = 3, arm: str = DEFAULT_ARM,
 
     ``reviewer_models`` is the ordered list the core reviewers take their model
     from — reviewer *i* runs ``list[(i - 1) % len(list)]``, so the default
-    ``claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5`` makes three
-    reviewers three different models. ``specialist_model`` and ``editor_model``
+    ``claude-sonnet-5-6, claude-opus-5-6`` makes the default two reviewers two
+    different models. ``specialist_model`` and ``editor_model``
     are one model each, so every slot that runs a model is settable the same
     way. The recorder is not among them: it runs no session, so it has no
     model to set. Anything omitted here falls back to what the launcher asked for
@@ -3831,6 +3833,9 @@ def _finding_parts(run, agent):
     ledger. Rows are packed whole, so a finding is never split between parts.
     The order depends on nothing but the run, so part 2 is the same part 2 each
     time it is asked for while the ledger stands still.
+
+    The editor gets the findings that may be one problem side by side, each
+    saying that it is a suggestion (:mod:`~peerreviewagents.engine.suggested_groups`).
     """
     whole = agent.role in ('editor', 'recorder')
     # The editor is handed the findings an issue may be raised from, which is
@@ -3841,10 +3846,19 @@ def _finding_parts(run, agent):
     # went.
     pool = run.for_issues() if agent.role == 'editor' else run.pooled()
     findings = [f for f in pool if whole or f['slot'] in agent.sees]
-    if whole:
-        # Randomised once per run, so no reviewer or track is systematically read first.
-        findings = sorted(findings, key=lambda f: digest(run.salt + f['finding_uid']))
-    entries = [('findings', _finding_row(one)) for one in findings]
+    # Randomised once per run, group by group and inside each group, so no
+    # reviewer or track is systematically read first.
+    groups = ([[_finding_row(one) for one in group]
+               for group in suggested_groups.suggest(findings, run.salt)] if whole
+              else [[_finding_row(one)] for one in findings])
+    suggested = [group for group in groups if len(group) > 1]
+    for number, group in enumerate(suggested, 1):
+        for position, row in enumerate(group, 1):
+            # The longest it can be, so the parts are cut with room for it. What
+            # it really says depends on where they are cut.
+            row['suggested_group'] = suggested_groups.label(number, position, len(group),
+                                                            998, 999)
+    entries = []
     if agent.role == 'editor':
         entries += [('contradicted_by_code', _without_empty(
             {'finding_uid': row['finding_uid'], 'title': row['title'],
@@ -3865,15 +3879,30 @@ def _finding_parts(run, agent):
                                # which `run_status` reports.
                                if key != 'editor_trace'}))
     packed, start = [], 0
-    for rows in served.parts([row for _, row in entries]):
-        packed.append(entries[start:start + len(rows)])
+    kinds = ['findings'] * sum(map(len, groups)) + [kind for kind, _ in entries]
+    for rows in served.grouped_parts(groups + [[row] for _, row in entries]):
+        packed.append(list(zip(kinds[start:start + len(rows)], rows)))
         start += len(rows)
+    part_of = {row['finding_uid']: number for number, rows in enumerate(packed, 1)
+               for kind, row in rows if kind == 'findings'}
+    for number, group in enumerate(suggested, 1):
+        for position, row in enumerate(group, 1):
+            row['suggested_group'] = suggested_groups.label(
+                number, position, len(group),
+                part_of[group[0]['finding_uid']], part_of[group[-1]['finding_uid']])
     return packed
 
 
 def _served_key(kind, row):
-    """What one served row is remembered as: its own content."""
-    return digest(kind + '\n' + json.dumps(row, sort_keys=True, default=str))
+    """What one served row is remembered as: its own content.
+
+    Without the group it was suggested in, which is not part of a finding. A
+    finding that arrives late can change the group of one already read, and
+    that is no reason to read it again.
+    """
+    return digest(kind + '\n' + json.dumps(
+        {key: value for key, value in row.items() if key != 'suggested_group'},
+        sort_keys=True, default=str))
 
 
 def _unread_finding_parts(run, agent):
@@ -3935,6 +3964,11 @@ def list_findings(agent_token: str, part: int = 1) -> dict:
     of findings over all parts. The findings come first, then what the code
     check contradicted, then the stage reports and the ledger, which are in the
     last parts. The order is the same however often you ask.
+
+    For the editor, findings that may be the same problem are next to each other
+    and carry ``suggested_group``. It is a guess made by code from the lines and
+    the titles: read every finding, and join or split them as you judge. A
+    finding without it may still be the same problem as another.
 
     Only what a finding carries is listed: no ``document`` means ``paper.md``,
     no ``end_line`` means the one line, and an evidence field that is not there
@@ -4783,7 +4817,8 @@ def submit_issues(agent_token: str, issues=None, retire=None) -> dict:
     One issue is ``{name, severity, category, rank, statement, members}``, where
     ``members`` is the ``finding_uid`` of every finding the issue is raised from
     — the server keeps each member's slot, quote and cited lines as the issue's
-    evidence, and counts "raised by N" from them.
+    evidence, and counts "raised by N" from them. ``name`` is **120 characters
+    at most**: one longer name refuses the whole batch.
 
     ``retire`` is the names of issues to take out of the working set, applied in
     the same call and the same all-or-nothing way as the batch. It is how an

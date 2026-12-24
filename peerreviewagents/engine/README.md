@@ -26,6 +26,7 @@ that preceded it is at `legacy-langgraph-v0.6.1`. There is no shim.
 | `domain_registry.py`, `domains/` | 21 field checklists the `field` specialist is given |
 | `investigation.py` | the tool implementations the plugin server wraps |
 | `usage.py` | usage and runtime accounting (`observed_usage`, `runtime_usage`, `agent_rows`) |
+| `suggested_groups.py` | puts findings that may be the same problem side by side for the editor, as a suggestion |
 | `run_report.py` | renders `REVIEW.md` and `REVIEW.txt` from a finished or blocked run |
 
 No module here starts a model, reads a key, or launches a session. Importing

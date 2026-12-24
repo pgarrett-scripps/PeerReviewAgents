@@ -7,16 +7,20 @@ wrote about itself: ``protocol.json`` for the arm and the agent slots,
 ``issues.json`` for the review.
 
 ``issues.json`` is the only thing the review itself is rendered from. The page
-prints the verdict, the required changes in the editor's rank order and the
-suggestions grouped by category, and every issue carries its member findings as
-evidence. Nothing is capped and nothing is left out: an issue the editor raised
-is on the page, whatever the count.
+opens with what a reader needs first: a line saying what went wrong with the run
+if anything did, the verdict, and a short list of the problems that matter most.
+Then come the summary, the required changes in the editor's rank order, the
+suggestions grouped by category and each reviewer's own findings, and every
+issue carries its member findings as evidence. What the run did, the citation
+counts and the agent table, is last. The list at the top is the only thing that
+is capped, and it says what it left out: an issue the editor raised is on the
+page, whatever the count.
 """
 import textwrap
 from pathlib import Path
 
 from .. import issues as issue_model
-from ..names import RUN_DIRECTORY
+from ..names import COMPLETE_STATUSES, RUN_DIRECTORY
 from ..plugin import models as model_plan
 from . import citation_ledger, code_source, coverage, paper_base
 from .storage import read, relative_name
@@ -26,6 +30,10 @@ WIDTH = 88
 MANUSCRIPT = 'manuscript'
 NOTICE = ('This review was generated automatically. Exact quotations and issue accounting were validated. '
           'Scientific correctness was not.')
+#: The list the page opens with: at most this many major issues, and moderate
+#: ones only to bring a shorter list up to the second number.
+TOP_ISSUES = 10
+TOP_ISSUES_WANTED = 5
 AGENT_COLUMNS = ('Agent', 'Model asked', 'Model ran', 'Server calls', 'Session calls',
                  'Tokens', 'State')
 # What makes a folder a run folder, for a run that stopped before the server
@@ -186,10 +194,15 @@ def _citation_blocks(run):
 
     An unfinished stage is printed as a line of its own and is not a failure of
     the run: see :func:`peerreviewagents.engine.citation_ledger.problems`.
+
+    There is always a section. A page that left it out where nothing was
+    checked would read the same as one that had nothing to report.
     """
     ledger = citation_ledger.Ledger(run)
     if not ledger.exists():
-        return []
+        return [('heading2', 'Citations'),
+                ('paragraph', 'This run did not check the references, so nothing here says '
+                              'whether they exist or support what they are cited for.')]
     try:
         totals = citation_ledger.counts(ledger)
     except (OSError, UnicodeDecodeError, ValueError):
@@ -232,7 +245,7 @@ def _citation_blocks(run):
     unfinished = citation_ledger.problems(totals)
     if unfinished:
         blocks.append(('labeled', 'Citation checks unfinished',
-                       'the findings below still stand, and these are the parts of the '
+                       'the findings above still stand, and these are the parts of the '
                        'reference list this run did not finish checking'))
         blocks.append(('bullets', unfinished))
     return blocks
@@ -269,18 +282,67 @@ def _finding(number, finding):
     return blocks
 
 
-def _member(member):
-    """One member finding of an issue: who raised it, where, and the passage itself."""
+def _member_line(member):
+    """One member finding of an issue: who raised it, where, and its title."""
     label = ' · '.join(str(part) for part in
                        (member.get('slot'), member.get('track'), _location(member)) if part)
     # `str`, because the title is read off a file this renderer did not write:
     # a member whose title was a number concatenated into a TypeError out of
     # `write_reports`, which is the one call that has to work on a damaged
     # folder — it is how the folder gets read at all.
-    blocks = [('paragraph', (label + ': ' + str(member.get('title') or '')).strip(' :'))]
-    if member.get('quote'):
-        blocks.append(('quote', member['quote']))
+    return (label + ': ' + str(member.get('title') or '')).strip(' :')
+
+
+def _words(member):
+    return ' '.join(str(member.get('quote') or '').split())
+
+
+def _same_passage(member, longest):
+    """Whether *longest* already prints the passage *member* quotes.
+
+    The words alone do not settle it. A short quote such as a sample size is
+    inside many longer ones, and a member listed under a passage it never cited
+    would be wrong about where the problem is. So the lines have to overlap too,
+    unless one of the two was never placed on a line.
+    """
+    if _words(member) not in _words(longest):
+        return False
+    if len({one.get('document') or paper_base.MAIN_DOCUMENT for one in (member, longest)}) > 1:
+        return False
+    if not member.get('line') or not longest.get('line'):
+        return True
+    spans = [(int(one['line']), max(int(one['line']), int(one.get('end_line') or 0)))
+             for one in (member, longest)]
+    return spans[0][0] <= spans[1][1] and spans[1][0] <= spans[0][1]
+
+
+def _members(members):
+    """The members of one issue, with a passage several of them quote printed once.
+
+    The longest quote is the one printed. Every member keeps its slot, line and
+    title, in the order the issue holds them.
+    """
+    groups = []
+    for member in sorted(members, key=lambda one: -len(_words(one))):
+        held = next((group for group in groups if _words(member)
+                     and _same_passage(member, group[0])), None)
+        if held is None:
+            groups.append([member])
+        else:
+            held.append(member)
+    order = {id(member): place for place, member in enumerate(members)}
+    blocks = []
+    for group in sorted(groups, key=lambda group: min(order[id(one)] for one in group)):
+        lines = [_member_line(one) for one in sorted(group, key=lambda one: order[id(one)])]
+        blocks.append(('bullets', lines) if len(lines) > 1 else ('paragraph', lines[0]))
+        if group[0].get('quote'):
+            blocks.append(('quote', group[0]['quote']))
     return blocks
+
+
+def _raised_by(issue):
+    raised = issue.get('raised_by')
+    return issue_model.raised_by(issue) if raised is None else raised
 
 
 def _issue(issue):
@@ -288,11 +350,9 @@ def _issue(issue):
     rank = issue.get('rank')
     heading = f"{rank}. {issue.get('name') or 'Unnamed issue'}" if rank else str(
         issue.get('name') or 'Unnamed issue')
-    raised = issue.get('raised_by')
-    raised = issue_model.raised_by(issue) if raised is None else raised
     inline = [('Severity', issue.get('severity') or 'n/a'),
               ('Category', issue.get('category') or 'n/a'),
-              ('Raised by', f'{raised} reviewer(s)'),
+              ('Raised by', f'{_raised_by(issue)} reviewer(s)'),
               ('Findings', len(issue_model.members_of(issue)))]
     if issue.get('id'):
         inline.append(('Issue', issue['id']))
@@ -310,8 +370,7 @@ def _issue(issue):
                                  'the manuscript already carries its own qualification'
                                  + where + ':'),
                    ('quote', issue['rebuttal_quote'])]
-    for member in issue_model.members_of(issue):
-        blocks += _member(member)
+    blocks += _members(issue_model.members_of(issue))
     audits = issue_model.audits_of(issue)
     if audits:
         blocks.append(('labeled', 'Specialist audit', ', '.join(audits)))
@@ -487,22 +546,113 @@ def _code_check_blocks(document):
 
 
 def _verdict_blocks(document):
+    """The two axes and the reasoning. Its limitation is printed with the others."""
     verdict = document.get('verdict') or {}
-    if not verdict:
+    fields = [(key, value) for key, value in (
+        ('Significance', verdict.get('significance')),
+        ('Strength of evidence', verdict.get('strength_of_evidence'))) if value]
+    if not fields and not verdict.get('reasoning'):
         return []
-    fields = [('Significance', verdict.get('significance')),
-              ('Strength of evidence', verdict.get('strength_of_evidence'))]
-    blocks = [('heading2', 'Verdict'),
-              ('fields', [(key, value) for key, value in fields if value])]
+    blocks = [('heading2', 'Verdict')]
+    if fields:
+        blocks.append(('fields', fields))
     if verdict.get('reasoning'):
         blocks.append(('paragraph', verdict['reasoning']))
-    if verdict.get('limitation'):
-        blocks.append(('labeled', 'Limitation', verdict['limitation']))
     return blocks
 
 
+def _top_issues(rows):
+    """The issues the page opens with, in rank order, and how many major ones it left out.
+
+    Every major issue up to :data:`TOP_ISSUES`, and moderate ones after them
+    only until there are :data:`TOP_ISSUES_WANTED`.
+    """
+    required = issue_model.required_issues(rows)
+    major = [issue for issue in required if issue.get('severity') == 'major']
+    moderate = [issue for issue in required if issue.get('severity') != 'major']
+    kept = major[:TOP_ISSUES]
+    kept += moderate[:max(0, TOP_ISSUES_WANTED - len(kept))]
+    chosen = {id(issue) for issue in kept}
+    return [issue for issue in required if id(issue) in chosen], len(major[TOP_ISSUES:])
+
+
+def _top_blocks(rows):
+    """The short list at the top, one line per issue, pointing at the full entry below.
+
+    A list and not headings: the first issue heading on the page has to be the
+    one under ``Required changes``.
+    """
+    kept, left_out = _top_issues(rows)
+    blocks = [('heading2', 'Problems that matter most')]
+    if not kept:
+        return blocks + [('paragraph', 'No major or moderate issues were raised.')]
+    lines = []
+    for issue in kept:
+        name = str(issue.get('name') or 'Unnamed issue')
+        raised = _raised_by(issue)
+        lines.append((f"Issue {issue['rank']}: " if issue.get('rank') else '') + name
+                     + f" ({issue.get('severity') or 'n/a'}, raised by {raised} reviewer"
+                     + ('' if raised == 1 else 's') + ')')
+    blocks += [('paragraph', 'Each one is explained under Required changes, by the same number.'),
+               ('bullets', lines)]
+    if left_out:
+        blocks.append(('paragraph', f'{left_out} more major issue' + ('' if left_out == 1 else 's')
+                       + ' not listed here ' + ('is' if left_out == 1 else 'are')
+                       + ' under Required changes.'))
+    return blocks
+
+
+def _warning_blocks(run, state, protocol, progress, document, agents):
+    """One plain line for a run that went wrong in a way that changes how far to trust it.
+
+    Nothing for a run that did what it was asked. A stage that only left some
+    rows unchecked says so in its own section and is not repeated here.
+    """
+    said = []
+    if state['status'] == 'running':
+        said.append('this run is recorded as still running, so it may have stopped part way')
+    elif state['status'] not in COMPLETE_STATUSES:
+        said.append(f"this run did not finish ({state['status']})"
+                    + (f": {state['cause']}" if state['cause'] else ''))
+    elif state['note']:
+        said.append(state['note'])
+    error = progress.get('error') if progress.get('status') not in COMPLETE_STATUSES else None
+    if error and not any(str(error) in one for one in said):
+        said.append(f'the run recorded an error: {error}')
+    if document is None:
+        said.append('no review was produced')
+    elif (document.get('issues_source') == 'server' and (protocol.get('plan') or {}).get('editor')):
+        said.append('the editor did not finish, so nobody grouped or ranked these findings')
+    check = (document or {}).get('code_check')
+    if isinstance(check, dict) and check.get('silent'):
+        said.append('the check against the code reported nothing')
+    elif isinstance(check, dict) and check.get('incomplete'):
+        said.append('the check against the code stopped part way')
+    if _citations_unjudged(run):
+        said.append('no in-text citation was checked against its source')
+    replaced = len(model_plan.substitutions(agents))
+    if replaced:
+        said.append(f'{replaced} agent(s) ran on another model than the one planned')
+    if not said:
+        return []
+    return [('labeled', 'Read this first', ' '.join(
+        ' '.join((one[0].upper() + one[1:]).split()).rstrip('.') + '.' for one in said))]
+
+
+def _citations_unjudged(run):
+    """Whether a run that set out to check its citations judged not one of them."""
+    ledger = citation_ledger.Ledger(run)
+    if not ledger.exists():
+        return False
+    try:
+        totals = citation_ledger.counts(ledger)
+    except (OSError, UnicodeDecodeError, ValueError):
+        return True
+    return bool(totals['uses'] and not totals['uses_judged'])
+
+
 def _issue_review(document):
-    """The review itself, from the issues document and from nothing else."""
+    """The review below the verdict, from the issues document and from nothing else."""
     # The rows every block below is handed come through the shared guard, not
     # off the document: an `issues` that was not a list reached the escalation
     # and escalation blocks raw and was iterated there, so a damaged document
@@ -524,8 +674,7 @@ def _issue_review(document):
                        (str(document['issues_source_reason']).rstrip('.') + '. '
                         if document.get('issues_source_reason') else '')
                        + 'Each finding is its own issue and the ranking is by severity alone.'))
-    blocks += _verdict_blocks(document)
-    required = issue_model.required_issues(rows)
+    required =issue_model.required_issues(rows)
     blocks.append(('heading2', 'Required changes'))
     if not required:
         blocks.append(('paragraph', 'No major or moderate issues were raised.'))
@@ -541,9 +690,12 @@ def _issue_review(document):
             blocks += _issue(issue)
     blocks += _escalation_blocks(document, rows)
     blocks += _code_check_blocks(document)
-    if document.get('limitations'):
-        blocks += [('heading2', 'Limitations'),
-                   ('bullets', [str(item) for item in document['limitations']])]
+    limitations = [str(item) for item in document.get('limitations') or []]
+    of_verdict = str((document.get('verdict') or {}).get('limitation') or '')
+    if of_verdict and of_verdict not in limitations:
+        limitations.insert(0, of_verdict)
+    if limitations:
+        blocks += [('heading2', 'Limitations'), ('bullets', limitations)]
     return blocks
 
 
@@ -706,7 +858,27 @@ def report_blocks(run, workspace=None):
               ('Run folder', _run_folder(run))]
     title = (f"Review: {paper['title']}" if paper and paper.get('title')
              else f'Review run {_run_folder(run)}')
-    blocks = [('title', title), ('fields', [(key, value) for key, value in fields if value not in (None, '')])]
+    document = _issues_document(run)
+    blocks = [('title', title),
+              *_warning_blocks(run, state, protocol, progress, document, agents)]
+    if document:
+        blocks += _verdict_blocks(document)
+    if document or reviewers:
+        blocks.append(('paragraph', NOTICE))
+    if document:
+        blocks += _top_blocks(issue_model.rows_of(document))
+        blocks += _issue_review(document)
+    else:
+        blocks += [('heading2', 'Review'), ('paragraph', 'No review was produced.')]
+    for number, review in reviewers:
+        blocks += _review(f'Reviewer {number} (independent)', review)
+    blocks += _citation_blocks(run)
+    # What the run did, last: it matters to whoever ran it, and to a reader only
+    # once something above looks wrong.
+    blocks += [('heading2', 'Run'),
+               ('fields', [(key, value) for key, value in fields if value not in (None, '')])]
+    if progress.get('error') and progress.get('status') != 'complete':
+        blocks.append(('labeled', 'Run error', progress['error']))
     if usage.get('usage_limitation'):
         blocks.append(('labeled', 'Usage limitation', usage['usage_limitation']))
     for limit in runtime.get('rate_limits') or []:
@@ -721,16 +893,6 @@ def report_blocks(run, workspace=None):
     if missing:
         blocks.append(('labeled', 'Models unverified',
                        model_plan.unverified_line(missing).capitalize() + '.'))
-    blocks += _citation_blocks(run)
-    document = _issues_document(run)
-    if document or reviewers:
-        blocks.append(('paragraph', NOTICE))
-    if progress.get('error') and progress.get('status') != 'complete':
-        blocks.append(('labeled', 'Run error', progress['error']))
-    blocks += (_issue_review(document) if document else
-               [('heading2', 'Review'), ('paragraph', 'No review was produced.')])
-    for number, review in reviewers:
-        blocks += _review(f'Reviewer {number} (independent)', review)
     return blocks
 
 

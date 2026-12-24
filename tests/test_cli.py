@@ -74,7 +74,7 @@ def test_a_review_goes_to_the_plugin_with_the_full_two_track_arm(tmp_path, monke
     assert started['pdf'] == str(manuscript)
     assert started['out'] == str(tmp_path / 'run')
     assert started['options']['arm'] == DEFAULT_ARM == 'full-two-track'
-    assert started['options']['reviewers'] == 3
+    assert started['options']['reviewers'] == 2
 
 
 def test_a_bare_manuscript_path_is_the_same_review(tmp_path, monkeypatch, started):
