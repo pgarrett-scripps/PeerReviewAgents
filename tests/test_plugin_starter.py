@@ -559,19 +559,16 @@ def test_the_models_asked_for_are_recorded_even_when_no_session_started(tmp_path
 # -- what the run leaves in the environment ---------------------------------
 
 
-def test_the_deadline_and_the_version_are_put_where_the_tools_look(monkeypatch):
-    """Both are read by code that cannot see the run: in-process now, so set here."""
-    monkeypatch.delenv('PEERREVIEW_RUN_DEADLINE', raising=False)
+def test_the_version_is_put_where_the_provenance_looks(monkeypatch):
+    """It is read by code that cannot see the run: in-process now, so set here."""
     monkeypatch.delenv('PEERREVIEW_CLAUDE_VERSION', raising=False)
     monkeypatch.setattr(starter, 'claude_version', lambda binary=None: '2.1.400')
-    assert starter.settle_run(600) == '2.1.400'
-    left = float(os.environ['PEERREVIEW_RUN_DEADLINE']) - starter.time.time()
-    assert 590 < left <= 601, 'the deadline is this many seconds from the moment it was set'
+    assert starter.settle_run() == '2.1.400'
     assert os.environ['PEERREVIEW_CLAUDE_VERSION'] == '2.1.400'
 
     monkeypatch.setattr(starter, 'claude_version', lambda binary=None: None)
     monkeypatch.delenv('PEERREVIEW_CLAUDE_VERSION', raising=False)
-    assert starter.settle_run(10) is None
+    assert starter.settle_run() is None
     assert 'PEERREVIEW_CLAUDE_VERSION' not in os.environ, 'nothing is recorded as a version'
 
 

@@ -18,8 +18,8 @@ So the work is a table, not a reading, and it is filled in four stages:
    records whether the work exists, whether the title, first author, year and
    venue match what the paper printed, any retraction notice, and the abstract
    and open-access full text with the URL they came from. A lookup that did not
-   answer is retried minutes later, and whether the stage waits those minutes
-   out or reports them is the run's wall clock to decide — :class:`Patience`.
+   answer is retried twice after a short pause, and what is still unanswered
+   after that is recorded as could not be checked.
 3. **Judge** (:func:`batch` and :func:`verdict`, Haiku workers). A worker claims
    a batch of use rows and answers one question per row — does the source
    support this sentence — quoting the passage it relied on. A row with no
@@ -54,17 +54,19 @@ name, with no email address and nothing about whose run this is.
 
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
+import copy
 import datetime
 import difflib
 import html
 import json
-import math
 import re
+import threading
 import time
 import unicodedata
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from . import paper_base, quotes
 from . import served as serving
@@ -141,51 +143,37 @@ RESOLVE_ATTEMPTS = 3
 #: stage also stops retrying once it is clear nothing can be reached at all —
 #: see :data:`NO_NETWORK_REASON`.
 LOOKUP_TIMEOUT_SECONDS = 8
-#: How long a reference that could not be checked waits before it is looked up
-#: again. Five minutes, not seconds: the two answers this retry exists for are
-#: a 429 and a host that is briefly down, and both are minutes-long states. A
-#: retry a second later asks the same overloaded host the same question, and
-#: three attempts inside one tool call is one attempt with extra receipts.
-#: :func:`resolve` waits this gap out only when the run has the time for it and
-#: a wait is the only thing between the stage and done — see :class:`Patience`.
-#: Otherwise it reports the wait rather than sleeping through it: the stage is
-#: driven by repeated tool calls, and a server that blocks for five minutes
-#: with the run about to be ended is a server that looks hung and achieves
-#: nothing by it.
-RETRY_WAIT_SECONDS = 300
-#: How much of the run's remaining wall clock :class:`Patience` will not spend
-#: on a retry wait. A gap that ends ten seconds before the driver ends the run
-#: buys one lookup and no time to resolve, record and report it, so the margin
-#: keeps the pass that follows the wait inside the run as well as the wait.
-RESOLVE_MARGIN_SECONDS = 45
-#: How long one slice of a retry wait is. The wait is slept in slices, not in
-#: one call, so that a run marked blocked underneath it, a deadline that is
-#: closer than it looked, or an interrupt ends it in about a second instead of
-#: in five minutes.
-RESOLVE_WAIT_SLICE = 1.0
-#: How often the stage says it is still there while it waits. The driver reads
-#: the run folder to decide whether a review is still happening, and a stage
-#: that waits two gaps out in silence is over ten minutes of a folder that has
-#: not changed — which is the stillness the driver ends a run on. So the wait
-#: ticks, and the caller's tick is what moves the folder.
+#: How many rows are looked up side by side. It is not what keeps the stage
+#: polite — each host has its own gate, see
+#: :mod:`peerreviewagents.engine.host_gates` — only what lets the slowest host
+#: be waited on by some rows while others are busy at the rest.
+RESOLVE_WORKERS = 8
+#: How long the stage pauses before it looks the unanswered rows up again, when
+#: no host said how long to stay away. Short, because the whole review waits on
+#: it: what this buys back is a dropped connection and a per-second rate limit,
+#: and a host that is down for minutes is reported rather than waited for.
+RETRY_PAUSE_SECONDS = 15
+#: The most of a host's own ``Retry-After`` that is honoured. There are two
+#: retry passes at most, so this also keeps the waiting under a minute in all.
+RETRY_PAUSE_CAP = 30
+#: How many requests in a row a host may leave unanswered, having answered none
+#: in this pass, before the pass stops asking it. Without it a host behind a
+#: firewall that drops packets costs :data:`LOOKUP_TIMEOUT_SECONDS` a row, and
+#: Crossref takes one request at a time, so a long reference list would spend
+#: minutes learning one thing over and over.
+HOST_DOWN_AFTER = 4
+#: How often the stage says it is still there. The driver reads the run folder
+#: to decide whether a review is still happening, so a stage that is quiet for
+#: long looks like a session that died.
 RESOLVE_TICK_SECONDS = 30
-#: The most of one tool call that may go on waiting. The run's deadline bounds
-#: the *run*, not the call, and rows whose attempts fall due one after another
-#: can hand the stage gap after gap. The client has its own patience — a stdio
-#: MCP server gets 30 minutes of silence per call in Claude Code 2.1.325, and
-#: a progress notification does not extend the per-call ceiling — so the call
-#: stops waiting well inside that and reports what is left instead.
-RESOLVE_WAIT_BUDGET_SECONDS = 900
-#: Why the rows are unchecked when nothing could be reached. A retry gap is
-#: worth waiting out when the host might answer differently in five minutes — a
-#: rate limit passes, a host that is briefly down comes back. A machine with no
-#: route to any index is not that case: the next attempt has nobody to ask, and
-#: the gap is spent out of the review's wall clock for an answer that cannot
-#: change. So :func:`resolve` stops at once and says this instead, which is the
-#: honest shape of it — not checked, no network — rather than a lane that holds
-#: a run open for ten minutes and then reports the same thing.
+#: Why the rows are unchecked when nothing could be reached. A machine with no
+#: route to any index has nobody to ask on a second pass either, so
+#: :func:`resolve` stops after the first and says this instead: not checked, no
+#: network.
 NO_NETWORK_REASON = ('no lookup host could be reached — every request failed to connect, so the '
-                     'retry gaps were not waited out')
+                     'lookups were not retried')
+#: Why rows are still owed a lookup when the run ended under the stage.
+STOPPED_REASON = 'the run stopped before the lookups were finished'
 #: The shortest passage a worker may quote as the source's own words. Shorter
 #: than one clause is not evidence that a source says anything: ``ABSTRACT``,
 #: ``the`` and a single number all appear in almost any source text, and all
@@ -1759,14 +1747,63 @@ class Lookups:
         #: Seconds one request may take. See :data:`LOOKUP_TIMEOUT_SECONDS`.
         self.timeout = timeout
         self.receipts_path = self.directory / 'requests.json'
+        self._lock = threading.Lock()
+        #: Held to read the receipts as well as to write them: Windows refuses to
+        #: replace a file that another thread has open.
+        self._receipts_lock = threading.RLock()
+        #: The requests in flight, by URL: the first asker's answer is a future
+        #: the others wait on, so one URL is never sent twice at once.
+        self._flying = {}
+        self.begin_pass()
+
+    def begin_pass(self):
+        """Forget what the last pass learned about which hosts are up.
+
+        Two things are kept per pass: how long the hosts asked to be left alone
+        for, which is the pause before the next pass, and how many requests in
+        a row each host failed to answer, which is :data:`HOST_DOWN_AFTER`.
+        """
+        with self._lock:
+            self.asked_to_wait = 0
+            self._silent, self._heard = {}, set()
+
+    def _is_down(self, host):
+        with self._lock:
+            return host not in self._heard and self._silent.get(host, 0) >= HOST_DOWN_AFTER
+
+    def _listen(self, host, answer):
+        with self._lock:
+            if answer['status'] == 'unavailable':
+                self._silent[host] = self._silent.get(host, 0) + 1
+            else:
+                self._heard.add(host)
+            self.asked_to_wait = max(self.asked_to_wait, answer.get('retry_after') or 0)
+
+    @contextlib.contextmanager
+    def _receipts_locked(self):
+        """The receipts, read and written back under one lock.
+
+        A file lock, because the receipts belong to the run folder: two clients
+        opened on one folder share one allowance. This client's own threads
+        queue on a thread lock first, because Windows takes a file lock by
+        trying again after a sleep, and eight of them would mostly sleep.
+        """
+        with (self._receipts_lock,
+              (self.directory / 'requests.lock').open('a', encoding='utf-8') as lock):
+            exclusive_lock(lock)
+            stored = self.receipts()
+            stored['limit'] = self.limit
+            yield stored['requests']
+            write(self.receipts_path, stored)
 
     def receipts(self):
-        if not self.receipts_path.is_file():
-            return {'limit': self.limit, 'requests': []}
-        try:
-            stored = read(self.receipts_path)
-        except (ValueError, OSError):
-            return {'limit': self.limit, 'requests': []}
+        with self._receipts_lock:
+            if not self.receipts_path.is_file():
+                return {'limit': self.limit, 'requests': []}
+            try:
+                stored = read(self.receipts_path)
+            except (ValueError, OSError):
+                return {'limit': self.limit, 'requests': []}
         if not isinstance(stored, dict) or not isinstance(stored.get('requests'), list):
             return {'limit': self.limit, 'requests': []}
         return stored
@@ -1787,18 +1824,57 @@ class Lookups:
         Anything else is a host that answered — a 429, a 404, a 500 — which is
         a reason to try again later, so this stays ``False`` as soon as one
         request got through. ``False`` too for a run that has made no requests
-        at all: nothing has been tried, so nothing is known.
+        at all: nothing has been tried, so nothing is known. A request still
+        in flight, or cut off with the process that sent it, says nothing
+        either way and is not counted.
         """
-        made = self.receipts()['requests']
+        made = [one for one in self.receipts()['requests'] if one.get('status') != 'started']
         return bool(made) and all(one.get('status') == 'unavailable' for one in made)
 
-    def _record(self, url, status):
-        stored = self.receipts()
-        stored['limit'] = self.limit
-        stored['requests'].append({'source_url': url, 'status': status, 'at': now()})
-        write(self.receipts_path, stored)
+    def _reserve(self, url):
+        """Take one request out of the allowance, before it is sent.
+
+        Counting it afterwards let every thread that was waiting on an answer
+        see room for one more. Returns the receipt's place, or ``None`` when
+        the allowance is spent.
+        """
+        with self._receipts_locked() as made:
+            if len(made) >= self.limit:
+                return None
+            made.append({'source_url': url, 'status': 'started', 'at': now()})
+            return len(made) - 1
+
+    def _settle(self, place, status):
+        with self._receipts_locked() as made:
+            made[place]['status'] = status
 
     def fetch(self, url, json_body=True, error_body=False):
+        """One allowlisted GET, sent once however many rows ask for it at once.
+
+        Two references can print the same DOI, and looked up side by side they
+        would ask for it in the same second. The second one waits for the
+        first one's answer instead. See :meth:`_fetch` for what comes back.
+        """
+        with self._lock:
+            flying = self._flying.get(url)
+            mine = flying is None
+            if mine:
+                flying = self._flying[url] = concurrent.futures.Future()
+        if not mine:
+            return copy.deepcopy(flying.result())
+        try:
+            answer = self._fetch(url, json_body, error_body)
+        except BaseException as problem:
+            flying.set_exception(problem)
+            raise
+        else:
+            flying.set_result(copy.deepcopy(answer))
+            return answer
+        finally:
+            with self._lock:
+                del self._flying[url]
+
+    def _fetch(self, url, json_body=True, error_body=False):
         """One allowlisted GET, cached in the run folder by URL.
 
         The answer is always a status: ``ok``, or one of the reasons it is not,
@@ -1823,11 +1899,29 @@ class Lookups:
                 record, raw = None, None
             if record and raw is not None and record.get('source_url') == url:
                 return self._decode(record | {'cache_hit': True}, raw, json_body)
+        host, place = urlsplit(url).hostname, None
+
+        def turn():
+            nonlocal place
+            if self._is_down(host):
+                return {'status': 'unavailable', 'source_url': url}
+            place = self._reserve(url)
+            return None if place is not None else {'status': 'budget_exhausted',
+                                                   'source_url': url}
+
+        # Asked here so that a request nobody will send does not queue, and
+        # again when its turn comes: a host can go down, and the allowance can
+        # run out, while the request stands at the gate.
+        if self._is_down(host):
+            return {'status': 'unavailable', 'source_url': url}
         if self.count() >= self.limit:
             return {'status': 'budget_exhausted', 'source_url': url}
         answer = retrieve(url, opener=self.opener, headers=HEADERS, timeout=self.timeout,
-                          error_body=error_body)
-        self._record(url, answer['status'])
+                          error_body=error_body, turn=turn, background=True)
+        if place is None:
+            return answer
+        self._settle(place, answer['status'])
+        self._listen(host, answer)
         if answer['status'] != 'ok':
             failed = {key: value for key, value in answer.items() if key != 'raw'} | {
                 'source_url': url}
@@ -3238,352 +3332,157 @@ def _needs_resolving(row):
     return int(resolution.get('attempts') or 1) < RESOLVE_ATTEMPTS
 
 
-def _moment(at=None):
-    """``at`` as a UTC moment, or now. ``at`` is a POSIX second."""
-    if at is None:
-        return datetime.datetime.now(datetime.timezone.utc)
-    return datetime.datetime.fromtimestamp(float(at), datetime.timezone.utc)
+def _owed(ledger):
+    """The reference rows still owed a lookup, in row order."""
+    rows, _ = ledger.load()
+    return sorted((row for row in rows.values() if _needs_resolving(row)),
+                  key=lambda row: row['row_id'])
 
 
-def _waited(row, seconds=RETRY_WAIT_SECONDS, at=None):
-    """Whether a row's retry wait has passed, so it is due now.
-
-    A row with no readable timestamp is due: an unparseable ``checked_at`` must
-    not park a reference for ever.
-
-    ``at`` is the POSIX second to measure from. The stage passes its own clock's
-    reading, so that "is this row due?" and "may I wait for it?" are answered
-    off one clock: a stage that sleeps on an injected clock and reads due times
-    off the system clock waits and then finds nothing due.
-    """
-    checked_at = (row.get('resolution') or {}).get('checked_at')
-    if not checked_at:
-        return True
+def _look_up(row, lookups):
+    """One row's resolution, whatever goes wrong underneath it."""
     try:
-        when = datetime.datetime.fromisoformat(str(checked_at))
-    except ValueError:
-        return True
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=datetime.timezone.utc)
-    return (_moment(at) - when).total_seconds() >= seconds
+        return resolve_reference(row, lookups)
+    except Exception as problem:  # noqa: BLE001 - one bad row may not end the stage
+        # A row that raises is a row this version could not check, not a
+        # reference that does not exist, and not a dead stage: one unparseable
+        # record used to abort the whole pass and leave every row after it
+        # unlooked-at with no record of why.
+        return {'exists': COULD_NOT_CHECK, 'method': None, 'checked_at': now(),
+                'requests': [], 'retracted': None, 'retraction_notice': None,
+                'printed_doi': (row.get('printed') or {}).get('doi'),
+                'printed_doi_registered': None, 'registered_with': None,
+                'candidate': None, 'matches': {field: None for field in COMPARED},
+                'mismatched': [],
+                'error': type(problem).__name__ + ': ' + squeeze(str(problem), 200),
+                'note': 'Looking this reference up failed inside the ledger, so '
+                        'nothing about it was checked.'}
 
 
-def _due_in(row, seconds=RETRY_WAIT_SECONDS, at=None):
-    """Seconds until this row's retry is due, 0 if it is due now."""
-    if _waited(row, seconds, at):
-        return 0
-    checked_at = (row.get('resolution') or {}).get('checked_at')
-    when = datetime.datetime.fromisoformat(str(checked_at))
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=datetime.timezone.utc)
-    waited = (_moment(at) - when).total_seconds()
-    # Rounded up, not truncated. A caller that waits the number this returns is
-    # entitled to find the row due afterwards, and a truncated 299.6 left the
-    # stage sleeping 299 seconds and then being told to wait again.
-    return max(0, math.ceil(seconds - waited))
+def _heartbeat(tick):
+    """``tick``, called at most every :data:`RESOLVE_TICK_SECONDS` unless forced.
 
-
-class Patience:
-    """Whether the resolve stage may wait out a retry gap, and the waiting.
-
-    The gap between two attempts on one row is :data:`RETRY_WAIT_SECONDS`, and
-    the stage runs inside a review that has a wall clock. Both answers are the
-    right one somewhere: five minutes inside a ninety-minute run is a wait, and
-    the same five minutes inside a seven-minute run is a row that was never
-    going to be taken up again. The pilot ran the second case and reported the
-    rows as "could not be checked", which reads as the indexes having been
-    asked and having failed.
-
-    ``deadline`` is a POSIX timestamp, and it is the *run's* — the launcher's
-    wall clock, handed to the session in its environment — not this stage's
-    idea of one. Without it nothing here waits: a stage that cannot tell how
-    much run is left must not gamble the rest of it on a sleep.
-
-    ``clock`` and ``sleep`` are resolved in ``__init__`` rather than captured as
-    default arguments, so that a test which replaces this module's ``time`` runs
-    a five-minute wait in no time. ``stop`` is asked between slices so that a
-    wait ends when the run does rather than when the gap does.
-
-    Two bounds, not one. The deadline bounds the *run*; ``budget`` bounds this
-    *call*. They are not the same number, because rows go unanswered at
-    different moments: with the gaps staggered down a long reference list, one
-    tool call can be handed gap after gap and hold itself open for most of a
-    ninety-minute run, and the client that called the tool has its own patience
-    — a stdio MCP server in Claude Code 2.1.325 gets 30 minutes of silence per
-    call, and nothing this process writes to the run folder extends it. A call
-    that comes back after its budget leaves the rows owed, and the next call
-    takes them up with a fresh budget.
-
-    ``tick`` is called while the stage waits, at most every ``tick_every``
-    seconds, and it is how the driver can tell the difference between a stage
-    sleeping out a retry gap and a session that has died. The driver watches the
-    run folder for movement, and two gaps is over ten minutes of a folder that
-    does not change.
+    A heartbeat that raises may not end the stage — it is the least important
+    thing happening here — and it is not tried again.
     """
+    state = {'tick': tick, 'at': None}
 
-    def __init__(self, deadline=None, margin=RESOLVE_MARGIN_SECONDS, clock=None,
-                 sleep=None, stop=None, slice_seconds=RESOLVE_WAIT_SLICE, tick=None,
-                 tick_every=RESOLVE_TICK_SECONDS, budget=RESOLVE_WAIT_BUDGET_SECONDS):
-        self.deadline = float(deadline) if deadline else None
-        self.margin = max(0.0, float(margin))
-        self.clock = clock or time.time
-        self.sleep = sleep or time.sleep
-        self.stop = stop
-        self.slice_seconds = max(0.01, float(slice_seconds))
-        self.budget = max(0.0, float(budget))
-        self.tick, self.tick_every = tick, max(0.01, float(tick_every))
-        self._ticked = None
-        #: Seconds actually slept, so the stage record can say it waited.
-        self.waited = 0.0
-        #: Whether a wait was abandoned rather than finished.
-        self.interrupted = False
-
-    def left(self):
-        """Seconds of run left to spend on waiting, or ``None`` when unknown."""
-        if self.deadline is None:
-            return None
-        return self.deadline - self.clock() - self.margin
-
-    def spare(self):
-        """Seconds this call may still spend waiting, whatever the run allows."""
-        return self.budget - self.waited
-
-    def out_of_budget(self, due):
-        """Whether a gap the *run* had room for is one this call has no room left for.
-
-        It is the one case where calling the tool again picks the wait back up
-        instead of doing nothing, so the caller is told which case it is. A gap
-        longer than the whole budget is not this case: nobody waits that one
-        out, and the answer there is a later call, not another one now.
-        """
-        left = self.left()
-        if not due or left is None or self.interrupted:
-            return False
-        return due <= left and due > self.spare() and self.waited > 0
-
-    def fits(self, due):
-        """Whether a gap of ``due`` seconds ends inside the run and this call."""
-        left = self.left()
-        if left is None or due <= 0:
-            return False
-        return due <= left and due <= self.spare()
-
-    def touch(self, force=False):
-        """Say the stage is alive, at most once every ``tick_every`` seconds.
-
-        ``force`` is for the end of a pass, which is real progress and should be
-        recorded whenever it happens. The in-between calls are a heartbeat and
-        are rate-limited, because what reads them is a file the driver polls.
-
-        A heartbeat that raises is not allowed to end the stage — it is the
-        least important thing happening here — and it is not tried again.
-        """
-        if self.tick is None:
-            return False
-        at = self.clock()
-        if not force and self._ticked is not None and at - self._ticked < self.tick_every:
-            return False
-        self._ticked = at
+    def beat(force=False):
+        at = time.monotonic()
+        if state['tick'] is None or not (
+                force or state['at'] is None or at - state['at'] >= RESOLVE_TICK_SECONDS):
+            return
+        state['at'] = at
         try:
-            self.tick()
+            state['tick']()
         except Exception:  # noqa: BLE001 - a missed heartbeat is not a failed stage
-            self.tick = None
-            return False
-        return True
-
-    def wait(self, due):
-        """Sleep ``due`` seconds out in slices. ``True`` only if the whole gap passed."""
-        if not self.fits(due):
-            return False
-        target = self.clock() + due
-        while True:
-            remaining = target - self.clock()
-            if remaining <= 0:
-                return True
-            if self.stop is not None and self.stop():
-                self.interrupted = True
-                return False
-            if not self.fits(remaining):
-                # The deadline is nearer than it was when the wait began, or this
-                # call has spent its budget: a run that is about to be ended
-                # should spend what is left of it recording what the table holds.
-                return False
-            self.touch()
-            nap = min(self.slice_seconds, remaining)
-            before = self.clock()
-            self.sleep(nap)
-            self.waited += nap
-            if self.clock() <= before:
-                # A sleep that does not move the clock is not a wait a tool call
-                # can be held open on, and it would spin here for ever.
-                return False
-
-    def why(self, due):
-        """Why rows owed a lookup are left unchecked, as one clause, or ``None``."""
-        if not due:
-            return None
-        if self.interrupted:
-            return (f'the run stopped while the stage was waiting out the {int(due)} second(s) '
-                    'until the next attempt was due')
-        left = self.left()
-        if left is None:
-            return (f'the next attempt was not due for another {int(due)} second(s) and the '
-                    'stage was not told how much of the run was left, so it did not wait')
-        if self.out_of_budget(due):
-            return (f'the next attempt was not due for another {int(due)} second(s), which the '
-                    f'run had room for, but this call had already spent {int(self.waited)} of '
-                    f'the {int(self.budget)} second(s) one call may wait — call again and it '
-                    'will be taken up')
-        if due > self.spare() and due <= left:
-            # A gap longer than any one call may wait for. Nobody waits this one
-            # out; a call made after it has passed finds the rows due and takes
-            # them, which is a true thing to say and a different instruction.
-            return (f'the next attempt was not due for another {int(due)} second(s), which the '
-                    f'run had room for, but one call may spend only {int(self.budget)} '
-                    'second(s) waiting — a call made once that gap has passed will take them up')
-        return (f'the next attempt was not due for another {int(due)} second(s) and only '
-                f'{max(0, int(left))} second(s) of the run were left to wait in')
+            state['tick'] = None
+    return beat
 
 
-def resolve(ledger, lookups, limit=0, retry=True, wait=RETRY_WAIT_SECONDS, patience=None):
+def _resolve_pass(ledger, lookups, owed, stopped, beat):
+    """Look every owed row up once, side by side. Returns how many were.
+
+    The rows go to a pool and the answers are recorded here, on the calling
+    thread, as they arrive: a pass that dies half way has kept what it paid
+    for. The order they arrive in changes nothing, because the table is read
+    back by row and a row keeps the place it was built in.
+    """
+    done_now = 0
+    pool = concurrent.futures.ThreadPoolExecutor(RESOLVE_WORKERS, 'pra-lookups')
+    try:
+        rows = {pool.submit(lambda row=row: None if stopped() else _look_up(row, lookups)): row
+                for row in owed}
+        waiting = set(rows)
+        while waiting:
+            answered, waiting = concurrent.futures.wait(
+                waiting, timeout=1, return_when=concurrent.futures.FIRST_COMPLETED)
+            for future in answered:
+                resolution, row = future.result(), rows[future]
+                if resolution is None:
+                    continue
+                before = (row.get('resolution') or {}).get('attempts') or 0
+                resolution['attempts'] = int(before) + 1
+                ledger.append({**row, 'stage': 'resolve', 'resolution': resolution})
+                done_now += 1
+            beat()
+    finally:
+        # Not left to a `with`, which would run every queued row before letting
+        # an interrupt out.
+        pool.shutdown(wait=True, cancel_futures=True)
+    return done_now
+
+
+def resolve(ledger, lookups, pause=RETRY_PAUSE_SECONDS, stop=None, tick=None, sleep=None):
     """Stage 2: resolve every unresolved reference row. No model.
 
-    ``limit`` resolves at most that many rows and reports how many are left, so
-    a caller can work through a long reference list in several calls without
-    holding one tool call open for minutes. Resumable: a row that resolved is
-    not looked up again, and every answer is cached by URL in the run folder.
+    One call does the whole list: every owed row is looked up side by side,
+    each host behind its own gate, and the rows that got no answer are looked
+    up again after a short pause, up to :data:`RESOLVE_ATTEMPTS` tries in all.
+    Resumable: a row that resolved is not looked up again, and every answer is
+    cached by URL in the run folder.
 
-    ``retry`` also takes up the rows that could not be checked, up to
-    :data:`RESOLVE_ATTEMPTS` tries each, with :data:`RETRY_WAIT_SECONDS`
-    between attempts on one row. Without it a single rate-limited minute left a
-    row permanently unchecked while the stage reported itself done, which is
-    the table claiming to have checked what it had not.
+    ``pause`` is the wait before a retry when no host named one. A host's own
+    ``Retry-After`` is used instead, up to :data:`RETRY_PAUSE_CAP`. A row still
+    unanswered after the last try is recorded as could not be checked, with
+    what each request answered, and is owed nothing more.
 
-    ``remaining`` counts the rows still **owed** a lookup, waiting ones
-    included, and the stage is ``done`` only when none are owed. Counting the
-    rows this call did not get to instead was the same bug one level up: three
-    references, both indexes rate-limiting, one call — every row attempted
-    once, nothing left in the queue, ``remaining: 0``, stage done, and the two
-    retries :data:`RESOLVE_ATTEMPTS` promises never happened in any real run.
-    ``retry_after`` is how many seconds until the earliest owed row is due, so
-    a caller can stop calling instead of spending its turns on rows that are
-    waiting. ``wait`` overrides that gap, and exists so a test can take a row
-    up again in the same second; a caller that shortens it is retrying a host
-    that has not had time to recover.
+    ``remaining`` counts the rows still **owed** a lookup, and the stage is
+    ``done`` only when none are. That is not zero in two cases, and
+    ``unchecked_reason`` says which. **No network is not a retry case**: where
+    every request failed to reach a host — offline, or behind a firewall that
+    drops the lookups — this returns after the first pass, with
+    ``hosts_reached`` ``False``. And ``stop``, asked between rows and through
+    the pauses, ends the stage when the run has ended under it.
 
-    ``patience`` decides what to do when every owed row is waiting and nothing
-    but that gap stands between the stage and done: wait it out and take the
-    rows up here if the gap ends inside the run, and otherwise stop and record
-    why those rows are left unchecked. See :class:`Patience`. Each pass still
-    takes at most ``limit`` rows; the gap is only ever waited out when no owed
-    row is due now, so a call that waits is a call that had nothing else it
-    could have been doing.
-
-    **No network is not a retry case.** Where every request has failed to
-    reach a host — offline, or behind a firewall that drops the lookups — this
-    returns at once rather than sleeping out gaps that cannot change the
-    answer: ``hosts_reached`` is ``False``, ``unchecked_reason`` is
-    :data:`NO_NETWORK_REASON`, and both are in the stage record, so the folder
-    says *not checked, no network* instead of the lane holding a run open for
-    ten minutes to say the same thing. See :meth:`Lookups.unreachable`.
+    ``tick`` is called on the calling thread every so often, so that whoever
+    watches the run folder can see the stage is alive.
     """
-    patience = patience or Patience()
-    before, resolved_now = lookups.count(), 0
+    sleep = sleep or time.sleep
+    stopped = stop or (lambda: False)
+    beat = _heartbeat(tick)
+    before, resolved_now, waited = lookups.count(), 0, 0.0
     while True:
-        at = patience.clock()
-        rows, _ = ledger.load()
-        unresolved = [row for row in rows.values()
-                      if row.get('kind') == 'reference' and not row.get('resolution')]
-        retries = [row for row in rows.values()
-                   if row.get('resolution') and _needs_resolving(row)
-                   and _waited(row, wait, at)] if retry else []
-        pending = sorted(unresolved + retries, key=lambda row: row['row_id'])
-        taken = pending[:limit] if limit and limit > 0 else pending
-        for row in taken:
-            attempts = int(((row.get('resolution') or {}).get('attempts') or 0)) + 1
-            try:
-                resolution = resolve_reference(row, lookups)
-            except Exception as problem:  # noqa: BLE001 - one bad row may not end the stage
-                # A row that raises is a row this version could not check, not a
-                # reference that does not exist, and not a dead stage: one
-                # unparseable record used to abort the whole resolve pass and leave
-                # every row after it unlooked-at with no record of why.
-                resolution = {'exists': COULD_NOT_CHECK, 'method': None, 'checked_at': now(),
-                              'requests': [], 'retracted': None, 'retraction_notice': None,
-                              'printed_doi': (row.get('printed') or {}).get('doi'),
-                              'printed_doi_registered': None, 'registered_with': None,
-                              'candidate': None, 'matches': {field: None for field in COMPARED},
-                              'mismatched': [],
-                              'error': type(problem).__name__ + ': ' + squeeze(str(problem), 200),
-                              'note': 'Looking this reference up failed inside the ledger, so '
-                                      'nothing about it was checked.'}
-            resolution['attempts'] = attempts
-            ledger.append({**row, 'stage': 'resolve', 'resolution': resolution})
-        resolved_now += len(taken)
-        # A finished pass is movement, and the driver can only see movement it
-        # is told about: it polls the run folder, and a stage that comes back
-        # after two silent retry gaps looks exactly like a session that died.
-        patience.touch(force=True)
-        # Read the table again and ask what is still owed, rather than subtracting
-        # what this call took from what it found. A row this call attempted and
-        # could not check is owed another attempt, and it is owed whether or not
-        # the queue this call built is empty.
-        rows, _ = ledger.load()
-        owed = [row for row in rows.values() if _needs_resolving(row)] if retry else [
-            row for row in rows.values()
-            if row.get('kind') == 'reference' and not row.get('resolution')]
-        remaining = len(owed)
-        retry_after = min((_due_in(row, wait, patience.clock()) for row in owed), default=0)
-        # Only a run of owed rows that are *all* waiting is worth sleeping on. A
-        # row due now means this call still has work it could be doing, and a
-        # `limit` that cut the queue short is that case.
-        if not (retry and remaining and retry_after):
+        lookups.begin_pass()
+        resolved_now += _resolve_pass(ledger, lookups, _owed(ledger), stopped, beat)
+        beat(force=True)
+        # Read the table again and ask what is still owed, rather than subtract
+        # what this pass took from what it found: a row that was attempted and
+        # could not be checked is owed another attempt.
+        remaining = len(_owed(ledger))
+        if not remaining or stopped() or lookups.unreachable():
             break
-        # A gap is worth waiting out when the host might answer differently on
-        # the other side of it. Where every request this run has made failed to
-        # reach a host at all — the machine is offline, or a firewall drops the
-        # lookups — the attempt after the gap has nobody to ask, and the five
-        # minutes come out of the review's wall clock for an answer that cannot
-        # change. The pilot's offline lane held a run open for over ten minutes
-        # and then reported exactly what it could have reported at once.
-        if lookups.unreachable():
-            break
-        if not patience.wait(retry_after):
-            break
-    # Asked after the loop, so that a pass which left rows owed for any reason
-    # reports the network it met rather than the branch it took. It is asked of
-    # the lookups alone and not of what is still owed: a pass run with
-    # `retry=False` leaves nothing owed — every row was attempted once and
-    # recorded — and a lane that reached no host on any of those attempts is
-    # still a lane that reached no host. Reading `remaining` into it recorded
-    # `hosts_reached: True` for that pass, and the stage then rendered as a
-    # finished one.
+        # With the allowance spent there is nothing to wait for. The rows are
+        # still taken up, so that each one's record says the allowance ran out.
+        due = (0 if lookups.count() >= lookups.limit else
+               min(lookups.asked_to_wait, RETRY_PAUSE_CAP) or pause)
+        left = due
+        while left > 0 and not stopped():
+            # In slices, so that a run that ends does not wait the pause out.
+            nap = min(1.0, left)
+            sleep(nap)
+            waited, left = waited + nap, left - nap
+            beat()
+    # Asked of the lookups and not of what is still owed: a lane whose rows ran
+    # out of attempts without reaching a host is still one that reached no host.
     offline = lookups.unreachable()
-    unchecked_reason = ((NO_NETWORK_REASON if offline else patience.why(retry_after))
+    unchecked_reason = ((NO_NETWORK_REASON if offline else STOPPED_REASON)
                         if remaining else None)
     totals = counts(ledger)
     ledger.record_stage('resolve', done=not remaining, resolved=totals['resolved'],
                         references=totals['references'], remaining=remaining,
-                        retry_after=retry_after, retry_wait=wait,
-                        waited=round(patience.waited, 1),
-                        unchecked_reason=unchecked_reason,
-                        hosts_reached=not offline,
-                        lookups=lookups.count())
+                        waited=round(waited, 1), unchecked_reason=unchecked_reason,
+                        hosts_reached=not offline, lookups=lookups.count())
     # Read again, now that the stage is recorded: the lookup count in `counts`
     # comes from that record, so the first reading would hand this call's
     # caller a number that stops short of the lookups it just paid for.
     totals = counts(ledger)
     return {'resolved_now': resolved_now, 'remaining': remaining,
-            'retry_after': retry_after, 'retry_wait': wait,
-            'waited': round(patience.waited, 1), 'unchecked_reason': unchecked_reason,
-            # Whether anything answered. ``False`` is the one case where the
-            # rows owed an attempt are not worth another call at all: there is
-            # no network to make it on. See :data:`NO_NETWORK_REASON`.
+            'waited': round(waited, 1), 'unchecked_reason': unchecked_reason,
+            # Whether anything answered. ``False`` means the rows owed an
+            # attempt are not worth another call: there is no network to make
+            # it on. See :data:`NO_NETWORK_REASON`.
             'hosts_reached': not offline,
-            # A call that stopped because *it* had waited long enough is the one
-            # case where calling again picks the wait back up instead of doing
-            # nothing, and the caller is told which case it is.
-            'budget_spent': bool(remaining and patience.out_of_budget(retry_after)),
             'lookups_now': lookups.count() - before, 'lookups_total': lookups.count(),
             'counts': totals}
 
@@ -4366,17 +4265,12 @@ def problems(totals):
     if owed and not resolve.get('done'):
         # The stage stopping with rows still owed a lookup is not the same fact
         # as those rows being unanswerable, and the counts above cannot tell
-        # them apart: a row waiting out a rate limit is recorded as one that
-        # could not be checked. A run can end inside that wait — a seven-minute
-        # review and a five-minute retry gap means the rows were never going to
-        # be taken up again — and the report said only that they could not be
-        # checked, which reads as the indexes having been asked and failed.
-        due = resolve.get('retry_after') or 0
+        # them apart: a row nobody took up again is recorded as one that could
+        # not be checked, which reads as the indexes having been asked and
+        # having failed.
         why = resolve.get('unchecked_reason')
         lines.append(f'the reference lookups stopped with {owed} row(s) still owed an attempt'
-                     + (', ' + why if why else
-                        (f', the next of them not due for another {due} second(s) that the run '
-                         'did not wait out' if due else ' that the run never took up again'))
+                     + (', ' + why if why else ' that the run never took up again')
                      + ', so those rows are counted as unchecked rather than answered')
     elif resolve.get('hosts_reached') is False:
         # The lane reached no host at all, and the stage recorded itself as

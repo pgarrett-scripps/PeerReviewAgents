@@ -48,6 +48,33 @@ NO_HANDLE = ('doi.org/api/handles', (404, {'responseCode': 100, 'handle': 'x'}))
 HANDLE = ('doi.org/api/handles', {'responseCode': 1, 'values': []})
 
 
+class Pauses:
+    """``time`` as the ledger sees it: a pause is counted and takes no time.
+
+    ``then`` is what happens during one, which is how a test makes a host that
+    was limiting the stage answer the retry.
+    """
+
+    monotonic = staticmethod(time.monotonic)
+
+    def __init__(self):
+        self.slept: list[float] = []
+        self.then = None
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        if self.then:
+            self.then()
+
+
+@pytest.fixture(autouse=True)
+def pauses(monkeypatch):
+    """No test in this file waits out a real pause."""
+    clock = Pauses()
+    monkeypatch.setattr(cl, 'time', clock)
+    return clock
+
+
 class Net:
     """Every lookup answered from a table of URL fragments. No socket is opened.
 
@@ -557,18 +584,11 @@ def test_a_wrong_shaped_200_is_could_not_check_and_never_a_finding(tmp_path):
     assert resolution['exists'] == 'could not check'
     assert resolution['exists'] != 'no' and resolution['exists'] != 'not located'
     assert all(one['status'] == 'ok' for one in resolution['requests'])
-    assert resolution['attempts'] == 1
-    # The row is still open, so the next pass takes it up again. (The bodies
-    # themselves are cached for the run, as every 200 is; a pass that follows
-    # a recovered service is the one that gets a different answer. `wait=0`
-    # because a real pass waits RETRY_WAIT_SECONDS between attempts on one row
-    # and a test cannot.)
-    cl.resolve(ledger, lookups(tmp_path, net), wait=0)
-    again = {row['row_id']: row for row in ledger.rows()}['ref:r1']['resolution']
-    assert again['attempts'] == 2 and again['exists'] == 'could not check'
+    # The row stayed open for the retries, and is written off after them.
+    assert resolution['attempts'] == cl.RESOLVE_ATTEMPTS
 
 
-def test_a_rate_limited_or_broken_lookup_is_retried_but_not_for_ever(tmp_path):
+def test_a_rate_limited_or_broken_lookup_is_retried_but_not_for_ever(tmp_path, pauses):
     """429 and 503 pass. A row left at 'could not check' is taken up again.
 
     The stage used to skip any row that had a resolution at all, so one
@@ -576,31 +596,31 @@ def test_a_rate_limited_or_broken_lookup_is_retried_but_not_for_ever(tmp_path):
     reported itself done — the table claiming to have checked what it had not.
     """
     ledger = filled(tmp_path)
-    limited = Net([('/works/', 429), ('/works?', 503), ('/search?', 503)])
-    cl.resolve(ledger, lookups(tmp_path, limited))
-    row = {row['row_id']: row for row in ledger.rows()}['ref:r1']
-    assert row['resolution']['exists'] == 'could not check'
-    assert row['resolution']['attempts'] == 1
+    down = [('/works/', 429), ('/works?', 503), ('/search?', 503)]
+    net = Net(down)
 
-    net = Net([('/works/10.1234', crossref_work('10.1234/replay', TITLE, '2019')),
-               ('DOI%3A', europepmc([]))])
-    answer = cl.resolve(ledger, lookups(tmp_path, net), wait=0)
-    assert answer['resolved_now'] == 1
+    def recovered():
+        net.answers = [('/works/10.1234', crossref_work('10.1234/replay', TITLE, '2019')),
+                       ('DOI%3A', europepmc([]))]
+
+    pauses.then = recovered
+    answer = cl.resolve(ledger, lookups(tmp_path, net))
+    assert answer['resolved_now'] == 2, 'one attempt limited, one answered'
     row = {row['row_id']: row for row in ledger.rows()}['ref:r1']
     assert row['resolution']['exists'] == 'yes'
     assert row['resolution']['attempts'] == 2
+    assert answer['waited'] == cl.RETRY_PAUSE_SECONDS
 
     # And a host that stays down is not retried for ever.
+    pauses.then = None
     third = cl.Ledger(tmp_path / 'third')
     cl.build(third, paper(tmp_path), listed())
-    for attempt in range(cl.RESOLVE_ATTEMPTS + 2):
-        cl.resolve(third, cl.Lookups(tmp_path / 'third' / 'citations' / 'lookups',
-                                     opener=Net([('/works/', 429), ('/works?', 503),
-                                                 ('/search?', 503)])), wait=0)
+    folder = tmp_path / 'third' / 'citations' / 'lookups'
+    answer = cl.resolve(third, cl.Lookups(folder, opener=Net(down)))
+    assert answer['waited'] == 2 * cl.RETRY_PAUSE_SECONDS
     row = {row['row_id']: row for row in third.rows()}['ref:r1']
     assert row['resolution']['attempts'] == cl.RESOLVE_ATTEMPTS
-    assert cl.resolve(third, cl.Lookups(tmp_path / 'third' / 'citations' / 'lookups',
-                                        opener=Net()), wait=0)['resolved_now'] == 0
+    assert cl.resolve(third, cl.Lookups(folder, opener=Net()))['resolved_now'] == 0
 
 
 def test_every_lookup_carries_a_timeout_of_its_own(tmp_path):
@@ -631,32 +651,20 @@ def test_every_lookup_carries_a_timeout_of_its_own(tmp_path):
             cl.Lookups(tmp_path / 'bounds', opener=net, timeout=refused)
 
 
-def test_no_host_that_can_be_reached_is_not_a_retry_case(tmp_path):
-    """Offline, the stage ends in seconds and says the lookups were unreachable.
+def test_no_host_that_can_be_reached_is_not_a_retry_case(tmp_path, pauses):
+    """Offline, the stage ends at once and says the lookups were unreachable.
 
-    Every request failing to connect is not a rate limit: waiting five minutes
-    changes nothing about a machine with no route out, and the retry gaps used
-    to be waited out all the same — over three hundred seconds of a run, three
-    times, before the rows were reported unchecked. A user offline or behind a
+    Every request failing to connect is not a rate limit: a pause changes
+    nothing about a machine with no route out. A user offline or behind a
     firewall meets this on an ordinary run, so the lane ends on the first pass
     with the reason in the ledger, where the folder and the problem lines carry
     it.
     """
-    slept = []
-    # The present, because the rows this decides the due times of carry real
-    # ``checked_at`` stamps: a clock starting at zero makes every gap long past.
-    now = [time.time()]
-
-    def sleep(seconds):
-        slept.append(seconds)
-        now[0] += seconds
-
     ledger = filled(tmp_path)
     offline = Net(fail=('doi.org', 'crossref.org', 'ebi.ac.uk'))
-    patience = cl.Patience(deadline=now[0] + 5400, clock=lambda: now[0], sleep=sleep)
-    answer = cl.resolve(ledger, lookups(tmp_path, offline), patience=patience)
+    answer = cl.resolve(ledger, lookups(tmp_path, offline))
 
-    assert slept == [] and answer['waited'] == 0.0
+    assert pauses.slept == [] and answer['waited'] == 0.0
     assert answer['remaining'] == 1
     assert answer['counts']['could_not_check'] == 1 and answer['counts']['resolved'] == 0
     assert answer['hosts_reached'] is False
@@ -672,27 +680,18 @@ def test_no_host_that_can_be_reached_is_not_a_retry_case(tmp_path):
     assert row['resolution']['exists'] == 'could not check'
 
 
-def test_a_host_that_answers_at_all_is_still_waited_out(tmp_path):
-    """429 is a host asking for the request again later, and it gets waited out.
+def test_a_host_that_answers_at_all_is_asked_again(tmp_path, pauses):
+    """429 is a host asking for the request again later, and it gets one.
 
     The counterpart to the test above, and the line between them: a status code
     came back, so there is a route to the index and a retry can work. Ending
     this one early would turn every rate limit into an unchecked reference.
     """
-    waits = []
-    now = [time.time()]
-
-    def sleep(seconds):
-        waits.append(seconds)
-        now[0] += seconds
-
     ledger = filled(tmp_path)
     limited = Net([('/works/', 429), ('/works?', 503), ('/search?', 503),
                    ('doi.org/api/handles', 429)])
-    patience = cl.Patience(deadline=now[0] + 5400, clock=lambda: now[0], sleep=sleep,
-                           slice_seconds=cl.RETRY_WAIT_SECONDS)
-    answer = cl.resolve(ledger, lookups(tmp_path, limited), patience=patience)
-    assert waits, 'a host that answered is a host worth asking again'
+    answer = cl.resolve(ledger, lookups(tmp_path, limited))
+    assert pauses.slept, 'a host that answered is a host worth asking again'
     assert answer['hosts_reached'] is True
     assert answer['unchecked_reason'] != cl.NO_NETWORK_REASON
 
@@ -700,8 +699,8 @@ def test_a_host_that_answers_at_all_is_still_waited_out(tmp_path):
 def test_a_finished_pass_that_reached_no_host_still_says_so(tmp_path):
     """A pass with nothing left owed is not a pass that asked an index anything.
 
-    ``retry=False`` takes every reference once and leaves nothing owed another
-    attempt, so the stage records itself done. Offline, that was the one shape
+    Called again and again with no network, the rows run out of attempts, so
+    the stage records itself done. Offline, that was the one shape
     where the folder said *done* with ``hosts_reached: True`` and the problem
     lines said nothing about the network at all: a reader of the written review
     saw a reference table of "could not check" states and no reason for them,
@@ -709,7 +708,8 @@ def test_a_finished_pass_that_reached_no_host_still_says_so(tmp_path):
     """
     ledger = filled(tmp_path)
     offline = Net(fail=('doi.org', 'crossref.org', 'ebi.ac.uk'))
-    answer = cl.resolve(ledger, lookups(tmp_path, offline), retry=False)
+    for _ in range(cl.RESOLVE_ATTEMPTS):
+        answer = cl.resolve(ledger, lookups(tmp_path, offline))
 
     assert answer['remaining'] == 0
     assert answer['hosts_reached'] is False
@@ -725,7 +725,7 @@ def test_a_pass_that_reached_an_index_says_nothing_about_the_network(tmp_path):
     net = Net([('/works/10.1234', crossref_work('10.1234/replay', TITLE, '2019')),
                ('DOI%3A', europepmc([]))])
     ledger = filled(tmp_path)
-    answer = cl.resolve(ledger, lookups(tmp_path, net), retry=False)
+    answer = cl.resolve(ledger, lookups(tmp_path, net))
 
     assert answer['hosts_reached'] is True
     assert not any('no lookup host could be reached' in line
@@ -747,7 +747,7 @@ def test_canned_lookups_are_answers_and_not_a_network_that_is_missing(tmp_path):
 
     canned = CannedLookups().unregistered('10.1234/replay')
     store = lookups(tmp_path, canned)
-    answer = cl.resolve(filled(tmp_path), store, retry=False)
+    answer = cl.resolve(filled(tmp_path), store)
 
     assert answer['hosts_reached'] is True
     assert store.unreachable() is False
@@ -765,14 +765,14 @@ def test_canned_lookups_with_nothing_on_them_are_every_index_answering(tmp_path)
     """
     from peerreviewagents.scripted import CannedLookups
 
-    answer = cl.resolve(filled(tmp_path), lookups(tmp_path, CannedLookups()), retry=False)
+    answer = cl.resolve(filled(tmp_path), lookups(tmp_path, CannedLookups()))
 
     assert answer['hosts_reached'] is True
     assert (answer['counts']['not_located'], answer['counts']['not_found']) == (1, 0)
     assert answer['counts']['could_not_check'] == 0
 
 
-def test_one_reference_that_raises_does_not_end_the_stage(tmp_path):
+def test_one_reference_that_raises_does_not_end_the_stage(tmp_path, monkeypatch):
     """A row that throws is a row that could not be checked, not a dead stage.
 
     One unparseable record used to abort the whole resolve pass, leaving every
@@ -787,21 +787,16 @@ def test_one_reference_that_raises_does_not_end_the_stage(tmp_path):
                ('/works/10.1234/replay', crossref_work('10.1234/replay', TITLE, '2019')),
                ('DOI%3A', europepmc([]))])
 
-    broken = {'count': 0}
     real = cl._crossref_record
 
     def explode(message):
-        broken['count'] += 1
-        if broken['count'] == 1:
+        if message['DOI'] == '10.1234/first':
             raise RuntimeError('a record this version cannot read')
         return real(message)
 
-    cl._crossref_record = explode
-    try:
-        answer = cl.resolve(ledger, lookups(tmp_path, net))
-    finally:
-        cl._crossref_record = real
-    assert answer['resolved_now'] == 2, 'the second row was still looked up'
+    monkeypatch.setattr(cl, '_crossref_record', explode)
+    answer = cl.resolve(ledger, lookups(tmp_path, net))
+    assert answer['remaining'] == 0, 'the row is written off after its attempts, not left open'
     rows = {row['row_id']: row for row in ledger.rows()}
     first = rows['ref:r1']['resolution']
     assert first['exists'] == 'could not check'
@@ -977,8 +972,15 @@ def test_a_lookup_that_never_answered_is_could_not_check_and_never_not_found(tmp
     assert 'not indexed' not in flagged[0]['problem']
 
 
-def test_resolve_is_resumable_and_reports_what_is_left(tmp_path):
-    """A limit resolves that many rows and says how many remain, cache included."""
+def test_resolve_is_resumable_and_reports_what_is_left(tmp_path, monkeypatch):
+    """A pass that is stopped keeps the rows it did, and the next call does the rest."""
+    monkeypatch.setattr(cl, 'RESOLVE_WORKERS', 1)
+    asked = []
+
+    def after_two_rows():
+        asked.append(True)
+        return len(asked) > 2
+
     references = [{'id': f'r{index}', 'label': str(index), 'title': f'{TITLE} {index}',
                    'year': '2019', 'doi': f'10.1234/replay-{index}',
                    'raw': f'{index}. Lin M. {TITLE} {index}, 2019.'}
@@ -988,16 +990,16 @@ def test_resolve_is_resumable_and_reports_what_is_left(tmp_path):
                ('/works/10.1234/replay-2', crossref_work('10.1234/replay-2', TITLE + ' 2', '2019')),
                ('/works/10.1234/replay-3', crossref_work('10.1234/replay-3', TITLE + ' 3', '2019')),
                ('DOI%3A', europepmc([]))])
-    first = cl.resolve(ledger, lookups(tmp_path, net), limit=2)
+    first = cl.resolve(ledger, lookups(tmp_path, net), stop=after_two_rows)
     assert (first['resolved_now'], first['remaining']) == (2, 1)
     assert ledger.state()['resolve']['done'] is False
     spent = len(net.urls)
-    second = cl.resolve(ledger, lookups(tmp_path, net), limit=2)
+    second = cl.resolve(ledger, lookups(tmp_path, net))
     assert (second['resolved_now'], second['remaining']) == (1, 0)
     assert ledger.state()['resolve']['done'] is True
     assert len(net.urls) > spent, 'the third row was looked up in the second call'
     # Nothing is looked up twice: a third call resolves nothing and sends nothing.
-    third = cl.resolve(ledger, lookups(tmp_path, net), limit=2)
+    third = cl.resolve(ledger, lookups(tmp_path, net))
     assert (third['resolved_now'], third['lookups_now']) == (0, 0)
 
 
@@ -1220,13 +1222,15 @@ def test_no_lookup_says_anything_about_whose_manuscript_this_is(tmp_path):
     assert not any('@' in one['source_url'] for one in receipts)
 
 
-def test_a_body_that_is_not_json_at_all_is_could_not_check_and_is_not_cached(tmp_path):
+def test_a_body_that_is_not_json_at_all_is_could_not_check_and_is_not_cached(tmp_path,
+                                                                             monkeypatch):
     """An HTML error page with a 200 on it is not an answer about a paper.
 
     Caching one made a single bad minute permanent: every later pass read the
     broken copy off disk, spent no lookup, and answered "could not check" for
     the rest of the run.
     """
+    monkeypatch.setattr(cl, 'RESOLVE_ATTEMPTS', 1)
     net = Net([('/works/', '<html><body>Service Unavailable</body></html>'),
                ('/works?', 'not json either'),
                ('/search?', '<html>nope</html>')])
@@ -1238,7 +1242,8 @@ def test_a_body_that_is_not_json_at_all_is_could_not_check_and_is_not_cached(tmp
 
     working = Net([('/works/10.1234', crossref_work('10.1234/replay', TITLE, '2019')),
                    ('DOI%3A', europepmc([]))])
-    cl.resolve(ledger, lookups(tmp_path, working), wait=0)
+    monkeypatch.setattr(cl, 'RESOLVE_ATTEMPTS', 2)
+    cl.resolve(ledger, lookups(tmp_path, working))
     assert working.urls, 'the broken body was cached and the retry read it back'
     again = {row['row_id']: row for row in ledger.rows()}['ref:r1']['resolution']
     assert again['exists'] == 'yes'
@@ -1507,15 +1512,12 @@ def test_a_notice_about_a_work_is_never_the_work(tmp_path):
     assert resolution.get('abstract') is None
 
 
-def test_every_rate_limited_row_is_still_owed_its_retries(tmp_path):
-    """``remaining`` counts rows owed a lookup, not rows this call did not reach.
+def test_every_rate_limited_row_is_still_owed_its_retries(tmp_path, pauses):
+    """``remaining`` counts rows owed a lookup, and one call makes every retry.
 
-    Three references, both indexes rate-limiting, one call: every row was
-    attempted once, the queue this call built was empty, so ``remaining: 0``
-    and the stage reported itself done — and the two further attempts
-    :data:`cl.RESOLVE_ATTEMPTS` promises never happened in any real run. The
-    recorder's loop stops on ``remaining``, so the retry existed only in tests
-    that called ``resolve`` again by hand.
+    Three references, both indexes rate-limiting. A call that ends part way
+    leaves the rows owed; a call that runs its course gives each of them the
+    attempts :data:`cl.RESOLVE_ATTEMPTS` promises.
     """
     references = [{'id': 'r%d' % n, 'label': str(n), 'title': TITLE + ' part %d' % n,
                    'year': '2019', 'first_author': 'Lin, M.', 'doi': '10.1234/replay-%d' % n,
@@ -1523,21 +1525,19 @@ def test_every_rate_limited_row_is_still_owed_its_retries(tmp_path):
                   for n in (1, 2, 3)]
     ledger = filled(tmp_path, references, 'Three earlier reports [1], [2], [3].')
     limited = Net([('/works/', 429), ('/works?', 503), ('/search?', 503)])
-    answer = cl.resolve(ledger, lookups(tmp_path, limited))
+    # The run ends during the first pause.
+    ended = []
+    pauses.then = lambda: ended.append(True)
+    answer = cl.resolve(ledger, lookups(tmp_path, limited), stop=lambda: bool(ended))
     assert answer['resolved_now'] == 3
     assert answer['remaining'] == 3, 'a row that could not be checked is owed another attempt'
+    assert answer['unchecked_reason'] == cl.STOPPED_REASON
     assert ledger.state()['resolve']['done'] is False
-    # And the caller is told to wait rather than spend its turns on rows that
-    # are not due: the wait is minutes, because a 429 is a minutes-long state.
-    assert answer['retry_wait'] == cl.RETRY_WAIT_SECONDS >= 60
-    assert 0 < answer['retry_after'] <= cl.RETRY_WAIT_SECONDS
-    assert cl.resolve(ledger, lookups(tmp_path, limited))['resolved_now'] == 0
 
-    # Once the wait has passed, the attempts happen — and the stage is done
-    # only when no row is owed one.
-    for _ in range(cl.RESOLVE_ATTEMPTS):
-        answer = cl.resolve(ledger, lookups(tmp_path, limited), wait=0)
-    assert answer['remaining'] == 0 and answer['retry_after'] == 0
+    # Left to run, the attempts happen — and the stage is done only when no
+    # row is owed one.
+    answer = cl.resolve(ledger, lookups(tmp_path, limited))
+    assert answer['remaining'] == 0 and answer['unchecked_reason'] is None
     assert ledger.state()['resolve']['done'] is True
     attempts = [row['resolution']['attempts'] for row in ledger.rows('reference')]
     assert attempts == [cl.RESOLVE_ATTEMPTS] * 3
@@ -1735,7 +1735,7 @@ def test_a_table_of_nothing_but_could_not_check_is_not_complete(tmp_path):
     ledger = filled(tmp_path)
     down = Net(fail=['api.crossref.org', 'www.ebi.ac.uk', 'api.datacite.org', 'doi.org'])
     for _ in range(cl.RESOLVE_ATTEMPTS):
-        cl.resolve(ledger, lookups(tmp_path, down), wait=0)
+        cl.resolve(ledger, lookups(tmp_path, down))
     # Nothing is owed another attempt, so the stage is done: the stage finished
     # and the table still checked nothing.
     assert ledger.state()['resolve']['done'] is True
@@ -1866,8 +1866,7 @@ def test_a_throttled_doi_resolver_is_could_not_check_whatever_its_body_says(tmp_
         net = Net([('doi.org/api/handles', (status, {'responseCode': 100, 'handle': 'x'})),
                    ('/works/10.1234', 404), ('/works?', crossref_search([])),
                    ('/search?', europepmc([]))])
-        for _ in range(cl.RESOLVE_ATTEMPTS):
-            cl.resolve(ledger, cl.Lookups(run / 'citations' / 'lookups', opener=net), wait=0)
+        cl.resolve(ledger, cl.Lookups(run / 'citations' / 'lookups', opener=net))
         resolution = {r['row_id']: r for r in ledger.rows()}['ref:r1']['resolution']
         assert resolution['exists'] != 'no', status
         assert resolution['printed_doi_registered'] is None, status

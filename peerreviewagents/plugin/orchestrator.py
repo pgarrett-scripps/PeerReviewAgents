@@ -39,7 +39,6 @@ checked.
 
 from __future__ import annotations
 
-import math
 import re
 import threading
 import time
@@ -168,14 +167,6 @@ ANSWER = {
 
 # -- the numbers the lanes are sized from ------------------------------------
 
-#: How many references one ``resolve_citations`` call looks up. A batch size,
-#: not a sample: the call returns ``remaining`` and the loop runs until it is
-#: zero.
-LOOKUP_LIMIT = 20
-#: The most calls one resolve pass makes. The reference count is the paper's,
-#: so the call count is too — a fixed twelve calls covered 220 references and
-#: stopped, leaving 80 of a 300-reference review unresolved.
-RESOLVE_CALL_CEILING = 26
 #: How many rows a citation worker claims at once.
 JUDGE_BATCH = 10
 
@@ -1359,58 +1350,29 @@ class Review(Panel):
             self.citations = None
         return self.citations
 
-    def resolve_calls(self, references):
-        """How many lookup calls this reference list is worth.
-
-        A count that never arrived asks for the whole allowance rather than the
-        floor: a call too many answers ``remaining: 0`` and costs nothing, and
-        a call too few leaves part of the reference list unchecked.
-        """
-        if references <= 0:
-            return RESOLVE_CALL_CEILING
-        return min(RESOLVE_CALL_CEILING,
-                   max(2, math.ceil(references / LOOKUP_LIMIT) + 1))
-
     def resolve_references(self, references):
-        """Stage 2: the server's own lookups. No model runs here at all."""
-        allowance = self.resolve_calls(references)
-        last, calls = {}, 0
-        for _ in range(allowance):
-            answer = self.call('resolve_citations', self.recorder_key, LOOKUP_LIMIT)
-            said = refusal(answer)
-            if said:
-                return {'refusal': said, 'remaining': None, 'calls': calls}
-            calls += 1
-            last = answer
-            if not int(answer.get('remaining') or 0):
-                break
-            if int(answer.get('retry_after') or 0) > 0:
-                # The rows left are waiting out the retry gap between attempts,
-                # which is minutes long: calling again would do nothing.
-                break
-        rows = last.get('counts') or {}
-        return {'remaining': int(last.get('remaining') or 0),
-                'retry_after': int(last.get('retry_after') or 0),
+        """Stage 2: the server's own lookups. No model runs here at all.
+
+        One call does the whole list, its retries included, so the workers
+        start on a table no lookup is still going to change.
+        """
+        answer = self.call('resolve_citations', self.recorder_key)
+        said = refusal(answer)
+        if said:
+            return {'refusal': said, 'remaining': None}
+        rows = answer.get('counts') or {}
+        return {'remaining': int(answer.get('remaining') or 0),
                 'references': int(rows.get('references') or references),
                 'resolved': int(rows.get('resolved') or 0),
-                'lookups': int(last.get('lookups_total') or 0),
-                'calls': calls}
+                'lookups': int(answer.get('lookups_total') or 0)}
 
     def say_what_is_reachable(self, counts, workers):
-        """What this run can cover, said before it runs.
+        """What the workers can cover, said before they run.
 
         A truncated pass is reported either way — the ledger's own problem lines
-        name the references nobody looked up and the uses nobody judged — but a
-        reader watching the lane should not have to work out that a
-        300-reference review was never going to reach the end of the list.
+        name the uses nobody judged — but a reader watching the lane should not
+        have to work out that it was never going to reach the end of the list.
         """
-        references = int((counts or {}).get('references') or 0)
-        allowance = self.resolve_calls(references)
-        reach = (allowance - 1) * LOOKUP_LIMIT
-        if references > reach:
-            self.say(f'this reference list is longer than one pass of the lookups: {references} '
-                     f'references, {reach} reachable in {allowance} call(s), so about '
-                     f'{references - reach} will be reported as never looked up')
         uses = int((counts or {}).get('uses') or 0)
         # One claim plus one verdict per row of a batch, out of one worker's
         # whole tool allowance. It is what the server will serve, not an
@@ -1657,7 +1619,7 @@ class Review(Panel):
         if said and 'resolve_citations' in said:
             self.say('the review could not be written while the references were being looked '
                      'up; finishing the lookups and writing once more')
-            self.call('resolve_citations', self.recorder_key, 0)
+            self.call('resolve_citations', self.recorder_key)
             answer = self.call('write_review', token)
             said = refusal(answer)
         if said:
