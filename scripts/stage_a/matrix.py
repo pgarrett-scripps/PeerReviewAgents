@@ -342,12 +342,12 @@ def drive(root: Path, stages=STAGES, control_slugs=(), peerreview='peerreview',
 
     ``reviewer_models`` pins every core reviewer to one model — pass one name —
     or sets the ordered list they are drawn from. Unset, the review's own
-    default applies, which is one model per reviewer and three different ones
-    at three reviewers. Every row records what the run asked for, and the pin
-    names itself in every job id (:func:`id_suffix`), so a pinned arm gets its
-    own run folders and its own rows instead of being pooled with, or landing
-    on top of, the mixed-model run of the same paper. ``tag`` overrides that
-    suffix when a run needs a name of its own for some other reason.
+    default applies, which alternates two models across the reviewers. Every
+    row records what the run asked for, and the pin names itself in every job
+    id (:func:`id_suffix`), so a pinned arm gets its own run folders and its
+    own rows instead of being pooled with, or landing on top of, the
+    mixed-model run of the same paper. ``tag`` overrides that suffix when a
+    run needs a name of its own for some other reason.
     """
     queue = [spec for spec in jobs(root, stages, control_slugs, rerun_slugs,
                                    tag, reviewer_models)
@@ -442,7 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help='pin every core reviewer to one model, or give the ordered '
                              'list they are drawn from, as in "sonnet" or '
                              '"sonnet,opus,haiku"; unset, the review\'s own default '
-                             'applies, which is a different model per reviewer. A pinned '
+                             'applies, which alternates two models. A pinned '
                              'arm names the pin in every job id, so it gets its own run '
                              'folders and rows without needing a --tag')
     return parser

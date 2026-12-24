@@ -95,14 +95,14 @@ ordered list, wrapping round:
 
 | Slot | Default | Flag |
 | --- | --- | --- |
-| `core-1`, `core-2`, `core-3`, … | `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5`, then round again | `--reviewer-models A,B,C` |
+| `core-1`, `core-2`, … | `claude-sonnet-5-6`, `claude-opus-5-6`, then round again | `--reviewer-models A,B,C` |
 | `revision-1` | `core-1`'s model: it is `core-1` revising its own findings | `--reviewer-models` |
 | `spec-*` | `claude-sonnet-5-6` | `--specialist-model` |
 | `cite-1`, `cite-2`, … | `claude-haiku-5-5` | `--citation-workers N`, `--citation-worker-model` |
 | `editor` | `claude-fable-5-2` | `--editor-model` |
 
-So one reviewer is Sonnet, two are Sonnet and Opus, and three are all three.
-The `recorder` slot has no model: its work is done in this process, by the
+So one reviewer is Sonnet, the default two are Sonnet and Opus, and a third is
+Sonnet again. The `recorder` slot has no model: its work is done in this process, by the
 orchestrator, and its usage row says so rather than pricing a session nobody
 started.
 

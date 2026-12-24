@@ -53,18 +53,19 @@ says so in its own row rather than reviewing from nothing.
 
 ### Models
 
-The core reviewers run on different models by default, because Stage A ran
-three of them on one model and they caught no more than one did. Reviewer *i*
-takes the *i*-th model of an ordered list, wrapping round, so one reviewer is
-Sonnet, two are Sonnet and Opus, and three are Sonnet, Opus and Haiku:
+There are two core reviewers by default, on different models, because Stage A
+ran three of them on one model and they caught no more than one did. Reviewer
+*i* takes the *i*-th model of an ordered list, wrapping round, so one reviewer
+is Sonnet, two are Sonnet and Opus, and a third is Sonnet again unless you name
+a third model:
 
 ```bash
-peerreview review manuscript.pdf run-output --reviewers 3 \
-    --reviewer-models sonnet,opus,haiku \
+peerreview review manuscript.pdf run-output --reviewers 2 \
+    --reviewer-models sonnet,opus \
     --specialist-model sonnet --editor-model fable
 ```
 
-Those three are the defaults — `--reviewer-models sonnet,opus,haiku`,
+Those are the defaults — `--reviewers 2`, `--reviewer-models sonnet,opus`,
 `--specialist-model claude-sonnet-5-6`, `--editor-model claude-fable-5-2`. The
 recorder slot has no model of its own: its work is done in the command's own
 process. Each flag takes one of the four models this
@@ -984,6 +985,22 @@ where the file is not there. `REVIEW.md` is rendered from `issues.json` and from
 nothing else, so an application that renders the issues itself and one that
 shows `REVIEW.md` are showing the same review.
 
+`REVIEW.md` and `REVIEW.txt` are the same page in two formats, in this order:
+
+1. "Read this first", one line, only when the run is incomplete or blocked or
+   something failed in a way that changes how far to trust it.
+2. The verdict, then "Problems that matter most": one line per issue in rank
+   order, every major one up to 10, topped up with moderate ones to reach 5.
+3. The review: summary, required changes, suggestions, escalations,
+   limitations.
+4. Each reviewer's own findings.
+5. The citations, always a section even when the run checked none, then the run
+   and agents tables.
+
+Inside an issue, a passage several members quote is printed once, at its
+longest, under the list of members who cited it. `issues.json` keeps every
+member's own quote.
+
 #### `issues.json` itself
 
 `read_run` is the supported way in, and these are the document's own top-level
@@ -1063,7 +1080,7 @@ journal, into a repository — so every path in them is relative to the run fold
 as its own name and nothing more. A test scans both files whole for the
 machine's paths, rather than field by field, because the two that leaked got in
 through fields nobody thought of as paths: the editor's trace inside `stages`,
-and the run folder printed in `REVIEW.md`'s header.
+and the run folder printed in `REVIEW.md`'s run table.
 
 `manifest.json` is the one exception and it is deliberate: it keeps the
 manuscript's **absolute** path, and `read_run()['identity']['pdf']` hands it on
@@ -2239,6 +2256,13 @@ run = read_run(folder)                 # or review.read(), which is the same
   its comment. A finding filed or changed after that makes its own part unread
   again. The issues held and the findings no issue holds yet are in
   `slot.list_issues()`, not in `list_findings`.
+- **Findings that may be one problem come next to each other.** Such a finding
+  carries `suggested_group`, a sentence saying it is only a suggestion, which
+  group it is in and which parts the group covers. The rule is overlapping lines
+  of the same document and some shared title words, so it misses many real
+  duplicates and may be wrong about the ones it finds. It binds nothing: the
+  editor reads every finding and may split or join groups as it likes. The order
+  is random per run and does not change within one.
 - **An answer that grows with the paper, the code or the findings is kept to
   what a tool result may hold.**
   `list_findings`, `list_issues`, `citation_rows` and `list_code` take `part`

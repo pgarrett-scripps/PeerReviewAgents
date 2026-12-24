@@ -63,9 +63,9 @@ still a result.
 ## Models, and comparing against the results already recorded
 
 Every result in [`docs/stage-a-results.md`](../../docs/stage-a-results.md) ran
-every core reviewer on one model. From 0.9.0 the review gives each reviewer a
-different one — because Stage A is where three same-model reviewers were shown
-to catch no more than one did — so the two cannot be pooled. `--reviewer-models`
+every core reviewer on one model. From 0.9.0 the review mixes models across the
+reviewers — because Stage A is where three same-model reviewers were shown to
+catch no more than one did — so the two cannot be pooled. `--reviewer-models`
 pins them back:
 
 ```sh

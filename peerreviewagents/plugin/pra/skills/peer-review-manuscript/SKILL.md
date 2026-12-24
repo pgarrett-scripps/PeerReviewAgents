@@ -11,17 +11,17 @@ add findings of your own. The command owns the stages and the server owns the
 files.
 
 1. Take from the request: the PDF path, the run folder, and optionally how many
-   core reviewers (default 3), the arm (default `full-two-track`), a literature
+   core reviewers (default 2), the arm (default `full-two-track`), a literature
    cutoff date, and any models it names.
 2. Run it as one command, in the background — a full run takes tens of minutes
    and must not be waited on in the foreground:
 
    ```bash
    peerreview review "<the PDF path>" "<the run folder>" \
-       --arm full-two-track --reviewers 3
+       --arm full-two-track --reviewers 2
    ```
 
-   Add `--literature-cutoff YYYY-MM-DD`, `--reviewer-models sonnet,opus,haiku`,
+   Add `--literature-cutoff YYYY-MM-DD`, `--reviewer-models sonnet,opus`,
    `--specialist-model sonnet`, `--editor-model fable` or `--code <folder or
    git URL>` only when the request names them. Left out, the command uses its
    own defaults.
@@ -52,11 +52,10 @@ comparison.
 
 ## The models
 
-Each core reviewer runs on a different model, and that is the design: three
-reviewers on one model caught no more than one did. Reviewer *i* takes the
+The two default core reviewers run on different models, and that is the design:
+three reviewers on one model caught no more than one did. Reviewer *i* takes the
 *i*-th model of the list, wrapping round, so one reviewer is Sonnet, two are
-Sonnet and Opus, and three are Sonnet, Opus and Haiku. The specialists are
-Sonnet, the editor in chief is Fable, and `revision-1` keeps `core-1`'s model
+Sonnet and Opus, and a third is Sonnet again. The specialists are Sonnet, the editor in chief is Fable, and `revision-1` keeps `core-1`'s model
 because it is `core-1` revising its own findings.
 
 Report the models the run returns rather than naming them from here, and if it

@@ -14,6 +14,7 @@ the manuscript is imported.
 
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 
@@ -22,6 +23,7 @@ import pytest
 from peerreviewagents import agents as agent_pack
 from peerreviewagents.plugin import models as model_plan
 from peerreviewagents.plugin import server as srv
+from peerreviewagents.plugin import starter
 from peerreviewagents.runs import read_run
 
 FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'single-column.pdf'
@@ -59,16 +61,30 @@ def models_of(answer):
 @pytest.mark.parametrize('reviewers, wanted', [
     (1, [SONNET]),
     (2, [SONNET, OPUS]),
-    (3, [SONNET, OPUS, HAIKU]),
-    (5, [SONNET, OPUS, HAIKU, SONNET, OPUS]),
+    (3, [SONNET, OPUS, SONNET]),
+    (5, [SONNET, OPUS, SONNET, OPUS, SONNET]),
 ])
-def test_one_reviewer_is_sonnet_and_three_are_three_different_models(reviewers, wanted):
-    """The documented default: 1 is Sonnet, 2 adds Opus, 3 adds Haiku, 4 starts again."""
+def test_one_reviewer_is_sonnet_and_a_second_is_opus(reviewers, wanted):
+    """The documented default: 1 is Sonnet, 2 adds Opus, 3 starts again."""
     slots = tuple(f'core-{index}' for index in range(1, reviewers + 1))
     assignment = model_plan.assign(slots)
     assert [assignment[slot] for slot in slots] == wanted
-    if reviewers >= 3:
-        assert len(set(assignment.values())) == 3, 'three reviewers are three readers'
+
+
+def test_the_default_panel_is_two_general_reviewers_everywhere(tmp_path):
+    """One number, read by the library call, the server and the command line."""
+    assert model_plan.DEFAULT_REVIEWERS == 2
+    assert model_plan.DEFAULT_REVIEWER_MODELS == (SONNET, OPUS)
+    for opener in (starter.review, srv.ingest):
+        default = inspect.signature(opener).parameters['reviewers'].default
+        assert default == model_plan.DEFAULT_REVIEWERS, opener.__name__
+    planned = models_of(opened(tmp_path))
+    assert {slot: planned[slot] for slot in planned if slot.startswith('core-')} == {
+        'core-1': SONNET, 'core-2': OPUS}
+    assert planned['editor'] == FABLE
+    assert all(planned[f'spec-{track}'] == SONNET for track in srv.SPECIALIST_TRACKS)
+    assert len(srv.SPECIALIST_TRACKS) == 6
+    assert planned['cite-1'] == HAIKU
 
 
 def test_the_specialists_and_the_editor_have_their_own_defaults():
@@ -274,7 +290,7 @@ def test_nothing_in_the_module_gates_on_billing_or_usage():
 def test_ingest_settles_the_models_and_hands_back_each_full_id(tmp_path):
     answer = opened(tmp_path, reviewers=3)
     assert models_of(answer) == {
-        'core-1': SONNET, 'core-2': OPUS, 'core-3': HAIKU,
+        'core-1': SONNET, 'core-2': OPUS, 'core-3': SONNET,
         # The reader is planned like any other slot, and runs Sonnet: its whole
         # job is reading pictures of pages.
         'reader': SONNET,
@@ -418,7 +434,7 @@ def test_a_second_caller_asking_for_other_models_is_not_attached_to_this_run(tmp
     assert 'reader' in reader['request_rejected'], 'every slot, not only the reviewers'
 
     same = srv.ingest(str(FIXTURE), str(tmp_path / 'run'), reviewers=2,
-                      reviewer_models=[SONNET, OPUS, HAIKU], editor_model='fable')
+                      reviewer_models=[SONNET, OPUS], editor_model='fable')
     assert same['attached'] is True, 'the same models are the same run'
 
 
@@ -437,7 +453,7 @@ def test_the_run_folder_says_which_model_each_slot_was_asked_to_run(tmp_path):
     review = tmp_path / 'run' / 'review'
     protocol = json.loads((review / 'protocol.json').read_text(encoding='utf-8'))
     assert protocol['models']['core-2'] == OPUS
-    assert protocol['reviewer_models'] == [SONNET, OPUS, HAIKU]
+    assert protocol['reviewer_models'] == [SONNET, OPUS]
     assert protocol['plan']['models'] == protocol['models']
     assert OPUS in protocol['model'], 'the string every older consumer reads still lists them'
     assert protocol['effort'] == 'per-agent, pinned in the plugin agent files'
@@ -446,7 +462,7 @@ def test_the_run_folder_says_which_model_each_slot_was_asked_to_run(tmp_path):
 
     reading = read_run(review)
     assert reading['identity']['models']['editor'] == FABLE
-    assert reading['identity']['reviewer_models'] == [SONNET, OPUS, HAIKU]
+    assert reading['identity']['reviewer_models'] == [SONNET, OPUS]
 
 
 def test_read_run_says_nothing_about_the_models_of_a_run_from_before_0_9_0(tmp_path):

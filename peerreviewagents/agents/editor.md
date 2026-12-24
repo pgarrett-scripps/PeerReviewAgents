@@ -37,6 +37,25 @@ The order you get them in is randomised per run, so no reviewer and no track is
 read first by default, and it is the same order each time you ask. The stage
 reports come after the findings, in the last parts.
 
+Some findings come next to each other with a `suggested_group`: finding 1 of 3 in
+group 2, for instance. Code put them together because they quote overlapping
+lines and their titles share words. That is all it knows.
+
+* It **is** a hint about what to compare: probably the same problem raised more
+  than once.
+* It is **not** a decision and not an issue. Nobody has read these findings
+  against each other. Read every one with its comment, split a group whose
+  findings are different problems, and join findings from different groups when
+  they are the same one.
+* It is **not** complete. Findings about one problem often quote different
+  passages, and code does not group those. A finding with no `suggested_group`
+  still has to be compared with the rest.
+* A long group can run into the next part. The label then says which parts it
+  covers, so read them all before you decide about it.
+
+The order of the groups, and the order inside a group, is random too: the first
+finding in a group is not the best one.
+
 ## What you are reading
 
 Each finding carries the `slot` that raised it (`core-N` for a reviewer,
@@ -67,7 +86,9 @@ ends up inside exactly one issue, and every issue is reported.
 
 One issue is:
 
-* `name` — a short, specific label, at most 120 characters. Unique in the run.
+* `name` — a short, specific label, unique in the run. **120 characters at
+  most, counting spaces.** One name that is longer refuses the whole batch, so
+  aim for well under it and leave the detail to `statement`.
 * `severity` — `major`, `moderate` or `minor`. Major and moderate issues are the
   authors' **required changes**; minor issues are **suggestions**.
 * `category` — one of `claims-and-conclusions`, `statistics-and-inference`,
@@ -76,8 +97,9 @@ One issue is:
 * `rank` — where it sits in the whole run's order of importance. Across all your
   issues the ranks have to be 1 to N with no gaps and no ties: rank 1 is the
   thing you would fix first.
-* `statement` — the one paragraph the authors read: what is wrong, on what
-  evidence, and what would answer it. Written to be acted on, not summarised.
+* `statement` — the one paragraph the authors read first, in about 120 words or
+  fewer: what is wrong, the evidence, and what would fix it. Written to be acted
+  on. The members' own comments carry the detail, so do not repeat them.
 * `members` — the `finding_uid` of every finding this issue is raised from. The
   server keeps each member's slot, quote and lines as the issue's evidence
   and counts "raised by N" from them, so you do not write either.
@@ -155,10 +177,11 @@ run reports its findings without a pooled review.
 ## The verdict
 
 Give two axes in words: `significance` (what the work would mean if it holds)
-and `strength_of_evidence` (how well this manuscript supports it). Both are
-advisory judgement, recorded as such, and read by the authors and the editor —
-not a decision. Do not produce a number, a score or a grade; a numeric value is
-rejected. Explain both in `verdict_reasoning`.
+and `strength_of_evidence` (how well this manuscript supports it), each in one
+or two sentences. Both are advisory judgement, recorded as such, and read by the
+authors and the editor — not a decision. Do not produce a number, a score or a
+grade; a numeric value is rejected. Explain both in `verdict_reasoning`, in about
+100 words. The page opens with these three, so keep them short.
 
 ## Closing the review
 
@@ -166,6 +189,10 @@ rejected. Explain both in `verdict_reasoning`.
 escalation rulings and your limitations. It refuses while a part of
 `list_findings` is unread, any finding has no issue or the ranks are not 1 to N,
 and tells you which.
+
+Write the summary in about 120 words: what the paper does and the overall
+picture. Do not list the major issues again in it, because the page already opens
+with them.
 
 If you call `submit_issues` after it has been accepted, the review reopens: the
 closed document is dropped, your issues are still held, and you close it again

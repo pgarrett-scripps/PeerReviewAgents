@@ -582,18 +582,21 @@ def editor_prompt(code):
         'Every reviewer and specialist has reported. Claim slot="editor" with claim_code="'
         + code + '", read every line of the paper with read_paper, then every finding and its'
         ' comment with list_findings. It comes in numbered parts: read all of them, because the'
-        ' server refuses your issues until you have. Then group the findings into issues: one'
-        ' issue per problem with the findings that raised it as its members, a severity, a'
-        ' category, a rank and the paragraph the authors read. Send them with submit_issues, at'
+        ' server refuses your issues until you have. A suggested_group on a finding is a guess'
+        ' made by code, so join and split as you judge. Then group the findings into issues: one'
+        ' issue per problem with the findings that raised it as its members, a name of 120'
+        ' characters at most, a severity, a category, a rank and the paragraph the authors read,'
+        ' in about 120 words or fewer. Send them with submit_issues, at'
         ' most issue_model.batch_limit from your claim answer per call and as many calls as you'
         ' need — every answer tells you how many findings no issue holds yet, and that has to'
         ' reach zero. Read issues_held in your claim answer first: it lists the issues an earlier'
         ' attempt of this slot already stored, and they are still held, so send only what is'
         " missing or what you are changing. To merge, rename or drop one of them, name it in"
         " submit_issues' retire beside the batch that replaces it. Then close with submit_editor:"
-        ' the summary, a ruling by name on every escalated finding, and the two-axis verdict in'
-        ' words. If a call returns problems, fix exactly those and send that batch again; what'
-        ' you submitted before is kept, and list_issues shows it. Close with submit_report, and'
+        ' the summary in about 120 words, which does not list the major issues again, a ruling by'
+        ' name on every escalated finding, and the two-axis verdict in words, one or two sentences'
+        ' an axis and about 100 words of reasoning. If a call returns problems, fix exactly those'
+        ' and send that batch again; what you submitted before is kept, and list_issues shows it. Close with submit_report, and'
         ' report how many batches you sent in the batches field.'
     )
 

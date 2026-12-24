@@ -331,8 +331,9 @@ def test_the_review_comes_before_each_independent_reviewer(run):
     markdown, text = reports(run)
 
     positions = [markdown.index(f'## {name}') for name in
-                 ('Review', 'Required changes', 'Suggestions',
-                  'Reviewer 1 (independent)', 'Reviewer 2 (independent)')]
+                 ('Verdict', 'Problems that matter most', 'Review', 'Required changes',
+                  'Suggestions', 'Limitations', 'Reviewer 1 (independent)',
+                  'Reviewer 2 (independent)', 'Citations', 'Run', 'Agents')]
     assert positions == sorted(positions)
     for expected in ('### 1. The prerequisite claim is stronger than the curves',
                      '> These results confirm the model.',
@@ -437,7 +438,8 @@ def test_a_code_check_that_answered_everything_says_nothing_about_stopping(run):
 def test_the_manuscript_folder_is_found_beside_the_review_folder(run):
     """``peerreview report <run>/review`` is given no workspace and must find one."""
     blocks = report_blocks(run)
-    fields = dict(next(content for kind, *content in blocks if kind == 'fields')[0])
+    run_section = blocks[blocks.index(('heading2', 'Run')):]
+    fields = dict(next(content for kind, *content in run_section if kind == 'fields')[0])
 
     assert fields['Paper'] == 'Dimerization regulates enzyme activity'
     assert fields['Source'] == 'https://example.org/preprint'

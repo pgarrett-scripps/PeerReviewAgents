@@ -34,19 +34,19 @@ CUTOFF=2026-11-10
 ## Models
 
 The core reviewers run on different models by default — reviewer *i* takes the
-*i*-th of `sonnet,opus,haiku`, wrapping round — so **changing the reviewer
-count changes which models read the paper.** `single` is one Sonnet reviewer
-and the reference arm is Sonnet, Opus and Haiku, which is two differences, not
-one. An arm comparison therefore says which of the two questions it is asking,
-and pins the models accordingly:
+*i*-th of `sonnet,opus`, wrapping round — so **changing the reviewer count
+changes which models read the paper.** `single` is one Sonnet reviewer and the
+reference arm is Sonnet and Opus, which is two differences, not one. An arm
+comparison therefore says which of the two questions it is asking, and pins the
+models accordingly:
 
 ```bash
 # What the shape of the review is worth, models held still.
 peerreview review manuscript.pdf arms/single --arm single --reviewer-models sonnet
-peerreview review manuscript.pdf arms/reference --reviewers 3 --reviewer-models sonnet
+peerreview review manuscript.pdf arms/reference --reviewers 2 --reviewer-models sonnet
 
-# What three readers are worth when they are three different models.
-peerreview review manuscript.pdf arms/mixed --reviewers 3
+# What two readers are worth when they are two different models.
+peerreview review manuscript.pdf arms/mixed --reviewers 2
 ```
 
 `--reviewer-models`, `--specialist-model`, `--editor-model`,
@@ -75,7 +75,7 @@ than clean. The workers exist only where the `citations` specialist runs, so
 peerreview review manuscript.pdf arms/reference --literature-cutoff "$CUTOFF"
 ```
 
-Three core reviewers and all six specialist tracks over the same paper, then
+Two core reviewers and all six specialist tracks over the same paper, then
 the editor. The core reviewers never see each other's findings and are not told
 the specialists exist; the specialists audit one dimension each (`stats`,
 `figures-tables`, `methods-reporting`, `citations`, `numbers`, `field`) and
@@ -156,8 +156,8 @@ Keep `--reviewers` the same as the reference run, or the comparison also
 changes the reviewer count:
 
 ```bash
-peerreview review manuscript.pdf arms/reference      --literature-cutoff "$CUTOFF" --reviewers 3
-peerreview review manuscript.pdf arms/reviewers-only --literature-cutoff "$CUTOFF" --reviewers 3 \
+peerreview review manuscript.pdf arms/reference      --literature-cutoff "$CUTOFF" --reviewers 2
+peerreview review manuscript.pdf arms/reviewers-only --literature-cutoff "$CUTOFF" --reviewers 2 \
   --arm reviewers-only
 ```
 
