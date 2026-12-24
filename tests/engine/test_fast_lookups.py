@@ -135,8 +135,23 @@ def at_once(calls):
 
 
 def test_no_host_is_asked_more_at_once_than_its_gate_allows_and_hosts_overlap(tmp_path):
-    net = SlowNet()
+    # The second Crossref request and the first Europe PMC one each wait for the
+    # other to be in flight, so a stage that asked one host at a time would
+    # break the barrier rather than pass on a fast machine.
+    meeting, asked, counting = threading.Barrier(2), collections.Counter(), threading.Lock()
+
+    def meet(url):
+        host = urllib.parse.urlsplit(url).hostname
+        with counting:
+            asked[host] += 1
+            turn = asked[host]
+        if (host, turn) in (('api.crossref.org', 2), ('www.ebi.ac.uk', 1)):
+            meeting.wait(20)
+        return 0.01
+
+    net = SlowNet(delay=meet)
     answer = cl.resolve(ledger_of(tmp_path), lookups(tmp_path, net))
+    assert not meeting.broken
     assert answer['remaining'] == 0 and answer['counts']['resolved'] == COUNT
     assert net.most['api.crossref.org'] == 1
     for host, most in net.most.items():

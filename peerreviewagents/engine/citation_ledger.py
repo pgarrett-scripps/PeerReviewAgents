@@ -1748,6 +1748,9 @@ class Lookups:
         self.timeout = timeout
         self.receipts_path = self.directory / 'requests.json'
         self._lock = threading.Lock()
+        #: Held to read the receipts as well as to write them: Windows refuses to
+        #: replace a file that another thread has open.
+        self._receipts_lock = threading.RLock()
         #: The requests in flight, by URL: the first asker's answer is a future
         #: the others wait on, so one URL is never sent twice at once.
         self._flying = {}
@@ -1780,10 +1783,13 @@ class Lookups:
     def _receipts_locked(self):
         """The receipts, read and written back under one lock.
 
-        A file lock and not a thread lock, because the receipts belong to the
-        run folder: two clients opened on one folder share one allowance.
+        A file lock, because the receipts belong to the run folder: two clients
+        opened on one folder share one allowance. This client's own threads
+        queue on a thread lock first, because Windows takes a file lock by
+        trying again after a sleep, and eight of them would mostly sleep.
         """
-        with (self.directory / 'requests.lock').open('a', encoding='utf-8') as lock:
+        with (self._receipts_lock,
+              (self.directory / 'requests.lock').open('a', encoding='utf-8') as lock):
             exclusive_lock(lock)
             stored = self.receipts()
             stored['limit'] = self.limit
@@ -1791,12 +1797,13 @@ class Lookups:
             write(self.receipts_path, stored)
 
     def receipts(self):
-        if not self.receipts_path.is_file():
-            return {'limit': self.limit, 'requests': []}
-        try:
-            stored = read(self.receipts_path)
-        except (ValueError, OSError):
-            return {'limit': self.limit, 'requests': []}
+        with self._receipts_lock:
+            if not self.receipts_path.is_file():
+                return {'limit': self.limit, 'requests': []}
+            try:
+                stored = read(self.receipts_path)
+            except (ValueError, OSError):
+                return {'limit': self.limit, 'requests': []}
         if not isinstance(stored, dict) or not isinstance(stored.get('requests'), list):
             return {'limit': self.limit, 'requests': []}
         return stored
