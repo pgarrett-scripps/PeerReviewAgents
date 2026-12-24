@@ -593,9 +593,10 @@ def editor_prompt(code):
         ' attempt of this slot already stored, and they are still held, so send only what is'
         " missing or what you are changing. To merge, rename or drop one of them, name it in"
         " submit_issues' retire beside the batch that replaces it. Then close with submit_editor:"
-        ' the summary, a ruling by name on every escalated finding, and the two-axis verdict in'
-        ' words. If a call returns problems, fix exactly those and send that batch again; what'
-        ' you submitted before is kept, and list_issues shows it. Close with submit_report, and'
+        ' the summary in about 120 words, which does not list the major issues again, a ruling by'
+        ' name on every escalated finding, and the two-axis verdict in words, one or two sentences'
+        ' an axis and about 100 words of reasoning. If a call returns problems, fix exactly those'
+        ' and send that batch again; what you submitted before is kept, and list_issues shows it. Close with submit_report, and'
         ' report how many batches you sent in the batches field.'
     )
 

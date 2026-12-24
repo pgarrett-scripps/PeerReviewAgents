@@ -674,7 +674,7 @@ def _issue_review(document):
                        (str(document['issues_source_reason']).rstrip('.') + '. '
                         if document.get('issues_source_reason') else '')
                        + 'Each finding is its own issue and the ranking is by severity alone.'))
-    required =issue_model.required_issues(rows)
+    required = issue_model.required_issues(rows)
     blocks.append(('heading2', 'Required changes'))
     if not required:
         blocks.append(('paragraph', 'No major or moderate issues were raised.'))

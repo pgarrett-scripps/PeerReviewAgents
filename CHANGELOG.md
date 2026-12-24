@@ -32,7 +32,9 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   editor still reads every finding and groups them as it judges best. The order
   is random per run and fixed within one.
 - **The editor is asked for shorter issue statements,** about 120 words: what is
-  wrong, the evidence, what would fix it. Nothing is refused for its length. The
+  wrong, the evidence, what would fix it. The verdict and the summary are asked
+  to be short too: one or two sentences an axis, about 100 words of reasoning and
+  about 120 of summary. Nothing is refused for its length. The
   120-character limit on an issue's name is now stated where names are described.
 - **The reference lookups run side by side, and no longer wait five minutes to
   ask again.** Different indexes are asked at the same time, and each one within

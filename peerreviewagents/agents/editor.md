@@ -177,10 +177,11 @@ run reports its findings without a pooled review.
 ## The verdict
 
 Give two axes in words: `significance` (what the work would mean if it holds)
-and `strength_of_evidence` (how well this manuscript supports it). Both are
-advisory judgement, recorded as such, and read by the authors and the editor —
-not a decision. Do not produce a number, a score or a grade; a numeric value is
-rejected. Explain both in `verdict_reasoning`.
+and `strength_of_evidence` (how well this manuscript supports it), each in one
+or two sentences. Both are advisory judgement, recorded as such, and read by the
+authors and the editor — not a decision. Do not produce a number, a score or a
+grade; a numeric value is rejected. Explain both in `verdict_reasoning`, in about
+100 words. The page opens with these three, so keep them short.
 
 ## Closing the review
 
@@ -188,6 +189,10 @@ rejected. Explain both in `verdict_reasoning`.
 escalation rulings and your limitations. It refuses while a part of
 `list_findings` is unread, any finding has no issue or the ranks are not 1 to N,
 and tells you which.
+
+Write the summary in about 120 words: what the paper does and the overall
+picture. Do not list the major issues again in it, because the page already opens
+with them.
 
 If you call `submit_issues` after it has been accepted, the review reopens: the
 closed document is dropped, your issues are still held, and you close it again

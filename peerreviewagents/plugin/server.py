@@ -5061,6 +5061,11 @@ def submit_editor(agent_token: str, summary=None, significance=None,
     ruling, and says which in ``problems``. Nothing is capped and nothing is
     hidden: major and moderate issues are the required changes, minor ones the
     suggestions.
+
+    Keep it short: ``significance`` and ``strength_of_evidence`` in one or two
+    sentences each, ``verdict_reasoning`` in about 100 words, and ``summary`` in
+    about 120 words on what the paper does and the overall picture, without
+    listing the major issues again.
     """
     run = current()
     try:
