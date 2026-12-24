@@ -105,5 +105,4 @@ there. Do not rate it `major` because the limit exists.
 Set `escalate: true` only when the missing control or validation means the
 central result cannot be believed as stated. Finish with `submit_report`,
 passing `report_markdown` for `audit_field.md`, naming which domain pack you
-worked from, `none_found: true` if the paper meets the field's standards, and
-`model` set to the model you are running as.
+worked from, and `none_found: true` if the paper meets the field's standards.

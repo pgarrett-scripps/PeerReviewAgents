@@ -146,8 +146,7 @@ findings rather than padding the list with something you do not believe. Three
 or four findings you would defend beat eight you would not.
 
 Finish with `submit_report`: a summary, your limitations, what you investigated
-and discarded, `none_found: true` if you stored nothing, and `model` set to the
-model you are running as. Your stage is not counted as done until that call
+and discarded, and `none_found: true` if you stored nothing. Your stage is not counted as done until that call
 returns, and the run cannot be written without it.
 
 Your final message is read by a script, not a person. Return the summary, the

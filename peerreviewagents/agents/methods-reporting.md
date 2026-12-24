@@ -104,5 +104,5 @@ that does not carry it.
 
 Set `escalate: true` only when the gap means the central result cannot be
 checked or repeated at all. Finish with `submit_report`, passing
-`report_markdown` for `audit_methods-reporting.md`, `none_found: true` if the
-methods are complete, and `model` set to the model you are running as.
+`report_markdown` for `audit_methods-reporting.md`, and `none_found: true` if
+the methods are complete.

@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 
 from ..names import TOKEN_FIELDS, TOKEN_PEAK
+from ..plugin.models import observed_of
 from .storage import read
 
 
@@ -276,12 +277,13 @@ def agent_rows(run, protocol=None, runtime=None, on_problem=None):
     ``model`` and ``assigned_model`` are two different facts since 0.9.0, when
     the slots stopped all running one model, and neither is ever shown as the
     other. ``assigned_model`` is the model the run asked that slot to run, from
-    the protocol: the plan. ``model`` is what was observed to run — the
-    stream's word for it, then the agent's own report of it — and nothing else.
-    A slot that reported no model has ``model`` of ``None``, which means *not
-    recorded*, never *the model it was assigned*: filling the gap from the plan
-    would make a substituted model impossible to see, which is the one thing
-    these two fields exist to show.
+    the protocol: the plan. ``model`` is what was observed to run — what the
+    session's own output named, over every attempt — and nothing else. A slot
+    that ran more than one is shown the one that was not assigned, so a clean
+    retry does not hide it. A slot whose output named no model has ``model`` of
+    ``None``, which means *not recorded*, never *the model it was assigned*:
+    filling the gap from the plan would make a substituted model impossible to
+    see, which is the one thing these two fields exist to show.
 
     Two call counts are kept apart on purpose. ``tool_calls`` is what the
     server itself served that slot, which is the number the ledger bounds;
@@ -316,23 +318,26 @@ def agent_rows(run, protocol=None, runtime=None, on_problem=None):
     """
     if runtime is None:
         runtime = runtime_usage(run, on_problem) or {}
-    spent = {}
+    spent, ran = {}, {}
     rows_recorded = runtime.get('agents')
     for row in rows_recorded if isinstance(rows_recorded, list) else []:
         if isinstance(row, dict) and row.get('label') and _said_something(row):
-            spent[str(row['label']).split('#')[0]] = row
+            label = str(row['label']).split('#')[0]
+            spent[label] = row
+            ran.setdefault(label, []).append(row.get('model'))
     rows = []
     planned = (protocol or {}).get('agents')
     for slot, record in sorted((planned if isinstance(planned, dict) else {}).items()):
         record = record if isinstance(record, dict) else {}
         if slot in spent:
-            observed = _merge([spent.pop(slot)])
+            theirs = [slot]
         else:
             # No row under the slot's own name: the tasks this slot's agent ran.
             theirs = [label for label, row in spent.items() if _role_of(row) == slot]
-            observed = _merge([spent.pop(label) for label in theirs]) if theirs else {}
+        observed = _merge([spent.pop(label) for label in theirs]) if theirs else {}
+        seen = [record.get('model'), *(name for label in theirs for name in ran[label])]
         rows.append({'slot': slot, 'role': record.get('role'), 'track': record.get('track'),
-                     'model': observed.get('model') or record.get('model'),
+                     'model': observed_of(record.get('assigned_model'), seen) or None,
                      'assigned_model': record.get('assigned_model'),
                      'attempt': observed.get('attempt') or record.get('attempt') or 1,
                      'tool_calls': record.get('tool_calls'),

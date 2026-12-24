@@ -131,5 +131,5 @@ the step the finding rests on, and say the rest in your note.
 Answer every claim in the queue. Then call `submit_report` with a summary: how
 many claims you checked, how the verdicts came out, which files of the snapshot
 you read, and anything you could not check because the snapshot did not hold
-it. Pass `model` set to the model you are running as. Do not pass
+it. Do not pass
 `none_found` — it is about findings, and you file none.

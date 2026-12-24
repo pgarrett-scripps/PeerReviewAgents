@@ -45,6 +45,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from .models import observed_of
 from .runner import ANSWERED, SILENT, Task
 
 # -- what an agent's final answer has to look like ---------------------------
@@ -92,7 +93,6 @@ STAGE = {
                    'description': 'true only if submit_report returned closed'},
         'findings_stored': {'type': 'integer'},
         'none_found': {'type': 'boolean'},
-        'model': {'type': 'string', 'description': 'the model you are running as'},
         'summary': {'type': 'string', 'description': 'one or two sentences'},
     },
     'required': ['closed', 'findings_stored', 'summary'],
@@ -112,7 +112,6 @@ CHECKED = {
         'contradicted': {'type': 'integer'},
         'not_shown': {'type': 'integer', 'description': 'verdicts of not-shown'},
         'over_cap': {'type': 'integer', 'description': 'over_cap from method_claims, verbatim'},
-        'model': {'type': 'string', 'description': 'the model you are running as'},
         'summary': {'type': 'string', 'description': 'one or two sentences'},
     },
     'required': ['closed', 'claims', 'summary'],
@@ -145,7 +144,6 @@ JUDGED = {
         'batches': {'type': 'integer', 'description': 'how many batches you claimed'},
         'refused': {'type': 'integer', 'description': 'verdicts the server refused'},
         'left': {'type': 'integer', 'description': 'uses_unjudged from your last call'},
-        'model': {'type': 'string', 'description': 'the model you are running as'},
     },
     'required': ['judged'],
 }
@@ -162,7 +160,6 @@ ANSWER = {
         'fixed': {'type': 'integer'},
         'not_fixed': {'type': 'integer', 'description': 'verdicts of not-fixed'},
         'cannot_tell': {'type': 'integer', 'description': 'verdicts of cannot-tell'},
-        'model': {'type': 'string', 'description': 'the model you are running as'},
         'summary': {'type': 'string', 'description': 'one or two sentences'},
     },
     'required': ['answered', 'count', 'summary'],
@@ -366,7 +363,8 @@ class Budget:
                **{key: int(value or 0) for key, value in (outcome.usage or {}).items()},
                'tool_calls': int(outcome.tool_calls or 0),
                'seconds': round(float(outcome.seconds or 0.0), 3),
-               'model': outcome.model or task.model,
+               # What the runner saw answer, or empty. Never the one asked for.
+               'model': outcome.model or '',
                'state': outcome.ending,
                'detail': outcome.detail or ''}
         seen = (outcome.record or {}).get('rate_limits') or ()
@@ -376,6 +374,11 @@ class Budget:
                 if limit not in self.limits:
                     self.limits.append(limit)
         return outcome
+
+    def models_seen(self, slot):
+        """Every model *slot* was seen running, over all its attempts, in order."""
+        with self.lock:
+            return [row['model'] for row in self.rows if row['slot'] == slot and row['model']]
 
     def failures(self):
         """Every attempt that did not answer."""
@@ -512,8 +515,7 @@ def judge_prompt(slot, code):
         'You judge in-text citations against the sources this run has already'
         f' resolved. Call claim_agent with slot="{slot}" and claim_code="{code}"'
         ' first; the code is yours alone and works once. Then call claim_citation_batch with'
-        f' size={JUDGE_BATCH}'
-        ' and model set to the model you are running as. Each row gives you one citing sentence'
+        f' size={JUDGE_BATCH}. Each row gives you one citing sentence'
         ' and the stored source text for the work it cites. For every row, call'
         ' submit_citation_verdict once: the verdict, and the exact passage of the source text you'
         ' relied on, copied character for character. A row with no source text can only be'
@@ -521,8 +523,8 @@ def judge_prompt(slot, code):
         ' against that source and nothing else — you cannot read the manuscript and you are not'
         ' looking for findings. Claim another batch when you have finished one, and stop when a'
         ' claim comes back with no rows or your allowance runs out. Report how many verdicts were'
-        ' stored, how many batches you claimed, how many the server refused, the uses_unjudged'
-        ' from your last call, and the model you ran as.'
+        ' stored, how many batches you claimed, how many the server refused, and the'
+        ' uses_unjudged from your last call.'
     )
 
 
@@ -673,9 +675,8 @@ class Panel:
         self.calls = 0
         self.recorder_key = ''
         self.codes = {}
-        #: The model override each slot is started with, from the plan.
-        self.spawns = {}
-        #: The model the plan says each slot runs, as written down.
+        #: The full model id each slot is started with, from the plan. What
+        #: then answered is in :attr:`budget`'s rows, and may differ.
         self.assigned = {}
         self.opened = {}
         #: What the Read stage did, as :meth:`_read_record` builds it, kept
@@ -816,7 +817,7 @@ class Panel:
         """One agent, ready to run: its definition, its prompt, its ceilings."""
         return Task.of(agent_for(slot), prompt, schema,
                        label=label_of(slot, attempt),
-                       model=self.spawns.get(slot, ''),
+                       model=self.assigned.get(slot, ''),
                        address=self.address,
                        token_ceiling=self.budget.ceiling(),
                        timeout=self.budget.seconds_left())
@@ -828,6 +829,10 @@ class Panel:
                         'model': task.model})
         outcome = self.runner.run(task)
         self.budget.record(task, outcome)
+        if outcome.model:
+            # The server writes the run's files and cannot see the session, so
+            # what the runner saw answer is handed to it here.
+            self.service.observed_model(task.label.partition('#')[0], outcome.model)
         if self.watch is not None:
             self.watch({'kind': 'end', 'label': task.label, 'ending': outcome.ending,
                         'tokens': outcome.tokens, 'model': outcome.model,
@@ -838,10 +843,12 @@ class Panel:
         """One attempt at one slot: the task, the run, the answer or ``None``."""
         outcome = self.run_task(self.task_for(slot, prompt, schema, attempt))
         if outcome.closed:
-            answer = dict(outcome.answer)
-            answer.setdefault('model', outcome.model)
-            return answer
+            return {**outcome.answer, 'model': self.observed(slot)}
         return None
+
+    def observed(self, slot):
+        """The model *slot* was seen running, or ``None`` when none was named."""
+        return observed_of(self.assigned.get(slot), self.budget.models_seen(slot)) or None
 
     def stage(self, slot, prompt_for, schema, closes='closed'):
         """One retry, then blocked.
@@ -869,7 +876,7 @@ class Panel:
                 self.say(f'{slot}: no answer reached the run, but the stage is in the '
                          'ledger — its report is in, so the run carries on from it rather '
                          'than running the stage again')
-                return {**held, 'attempts': attempt}
+                return {**held, 'model': self.observed(slot), 'attempts': attempt}
             what = 'returned without closing its stage' if answer else 'returned nothing'
             if attempt == 1:
                 stop = self.budget.exhausted()
@@ -962,23 +969,16 @@ class Panel:
         self.recorder_key = str(answer.get('recorder_key') or '')
         self.codes = {row['slot']: row['claim_code']
                       for row in (answer.get('claim_codes') or []) if row.get('slot')}
-        self.spawns = {}
-        self.assigned = {}
-        for row in answer.get('models') or []:
-            if not row.get('slot'):
-                continue
-            if row.get('spawn'):
-                self.spawns[row['slot']] = row['spawn']
-            if row.get('model'):
-                self.assigned[row['slot']] = row['model']
+        self.assigned = {row['slot']: row['model'] for row in answer.get('models') or []
+                         if row.get('slot') and row.get('model')}
         if not self.recorder_key or not self.codes:
             raise ValueError(f'{self.kind}: ingest returned no claim codes, so no agent can '
                              'prove which slot it is')
         return answer
 
     def model_of(self, slot):
-        """The model a slot runs, as the plan wrote it down."""
-        return self.assigned.get(slot) or self.spawns.get(slot) or None
+        """The model a slot is started with, as the plan wrote it down."""
+        return self.assigned.get(slot) or None
 
     def unplanned(self, slots):
         """Which of these slots arrived without a model.
@@ -989,7 +989,7 @@ class Panel:
         and there is nothing an agent file could pin instead.
         """
         return [slot for slot in slots
-                if slot and slot != 'recorder' and slot not in self.spawns]
+                if slot and slot != 'recorder' and slot not in self.assigned]
 
     # -- the Read stage, which both kinds of run have ----------------------
 
@@ -1065,7 +1065,8 @@ class Panel:
             self.read_record = None
             return None
         if read.get('sealed_as_converted'):
-            self.read_record = {'model': self.model_of(self.reader_slot),
+            self.read_record = {'model': self.observed(self.reader_slot),
+                                'assigned_model': self.model_of(self.reader_slot),
                                 'reader_failed': True,
                                 'sealed': 'as converted',
                                 'reason': read.get('reason') or '',
@@ -1075,7 +1076,8 @@ class Panel:
                                 'actions': 0,
                                 'tool_calls': 0}
             return self.read_record
-        self.read_record = {'model': self.model_of(self.reader_slot),
+        self.read_record = {'model': self.observed(self.reader_slot),
+                            'assigned_model': self.model_of(self.reader_slot),
                             'reader_failed': False,
                             'attempts': self.read_attempts(read),
                             'pages_viewed': read.get('pages_viewed') or 0,
@@ -1109,7 +1111,8 @@ class Panel:
         is ``False`` — the one record where it is — because this is the case
         where not even the converted seal went through.
         """
-        self.read_record = {'model': self.model_of(self.reader_slot),
+        self.read_record = {'model': self.observed(self.reader_slot),
+                            'assigned_model': self.model_of(self.reader_slot),
                             'reader_failed': True,
                             'sealed': False,
                             'reason': reason,
@@ -1238,7 +1241,7 @@ class Review(Panel):
         # review open. The list arrives twice over — ingest returns it, and the
         # plan carries one entry per worker — so a plan that drops one is
         # caught by the other.
-        named = [slot for slot in self.spawns if WORKER.match(slot)]
+        named = [slot for slot in self.assigned if WORKER.match(slot)]
         named += [slot for slot in (opened.get('citation_workers') or []) if WORKER.match(slot)]
         self.workers = [slot for index, slot in enumerate(named)
                         if slot not in named[:index] and slot in self.codes]
@@ -1802,7 +1805,8 @@ class FixCheck(Panel):
                      f'{row.get("cannot_tell") or 0} cannot tell')
         return [{'slot': row['slot'], 'silent': bool(row.get('silent')),
                  'handed': row.get('count') or 0, 'answered': row.get('answered') or 0,
-                 'model': row.get('model') or self.assigned.get(row['slot'])}
+                 'model': self.observed(row['slot']),
+                 'assigned_model': self.model_of(row['slot'])}
                 for row in answers]
 
     def record(self):

@@ -11,6 +11,24 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A run asks for an exact model, and says when it did not get it.** Every
+  session is started with the full id it was assigned
+  (`--model claude-sonnet-5-6`); the family alias, `spawn` in the `ingest`
+  answer and the `CLAUDE_CODE_SUBAGENT_MODEL` refusal are gone. A session that
+  ran any other model, another version of the same family included, is named in
+  `problems` and makes the run unpublishable, for every slot: the reader and the
+  citation workers count too, and a fix check names it in `file_problems`. A
+  release date or `[1m]` after the assigned id is still that id. The model
+  recorded is Claude Code's own account of the session, never the agent's:
+  `model` on `submit_report` and `claim_citation_batch` is accepted and not
+  recorded. A session whose output names no model is recorded as unknown, in
+  `identity['models_unverified']`, and still withholds nothing.
+  `ai_read.reader_model` is now the model seen reading, with the planned one
+  beside it as `ai_read.reader_model_assigned`; `read_run()['manuscript']`
+  carries both and `read_run()['read']` gains `assigned_model`. Older folders
+  are read by the same rule, so a run whose agents answered as another version
+  of the family now reads as not publishable. `ScriptedRunner` and the
+  `scripted_*` helpers take `ran_as=` to build such a run.
 - **A review is run by a Python orchestrator, not by a workflow script.**
   `peerreviewagents/plugin/orchestrator.py` is what `workflows/review.js` and
   `workflows/check-fixes.js` were — stage order, fan-out, one retry then

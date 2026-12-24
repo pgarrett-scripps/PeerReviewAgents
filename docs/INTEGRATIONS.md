@@ -92,8 +92,8 @@ refused at start-up like any other.
 
 The orchestrator passes `reviewer_models`, `specialist_model` and
 `editor_model` to the `ingest` tool, and its answer gains `models`, one
-`{slot, model, spawn}` row per agent, where `spawn` is the family alias handed
-to the runner and `model` is the version the run records; `citation_workers`
+`{slot, model}` row per agent, where `model` is the full id the session is
+started with (`claude --model claude-sonnet-5-6`); `citation_workers`
 and `citation_worker_model` go the same way. `PEERREVIEW_REVIEWER_MODELS`,
 `PEERREVIEW_SPECIALIST_MODEL`, `PEERREVIEW_EDITOR_MODEL`,
 `PEERREVIEW_READER_MODEL` and `PEERREVIEW_CITATION_WORKER_MODEL` do the same
@@ -245,6 +245,7 @@ that claims after the manuscript was sealed around it.
 
 ```json
 "ai_read": {"read": true, "reader_model": "claude-sonnet-5-6",
+            "reader_model_assigned": "claude-sonnet-5-6",
             "reader_slot": "reader", "attempt": 1,
             "pages_viewed": 12, "pages": 12,
             "actions": {"repaired": 6, "confirmed": 5, "merged": 1,
@@ -714,12 +715,13 @@ manuscript, or complete with none to show.
 | `sealed-without-read` | the base, with no page read at all: a reader that failed and sealed as converted, or an app's own source through `write_manuscript`. `reason` is the manifest's own words for which |
 
 Beside it: `sealed` (that question already answered), `reason`,
-`reader_model`, `lost_pages` — each page the converter returned nothing from,
-with the document and lines its transcription became — `note`, the reader's own
-account of the document if it left one, and `documents`. Before
-this, telling a run whose read stopped from one that never started meant
-looking for `draft.json` by name, which is this package's working file and not
-part of the folder a consumer is promised.
+`reader_model` (the model seen reading, empty when the session named none),
+`reader_model_assigned` (the one it was started with), `lost_pages` — each page
+the converter returned nothing from, with the document and lines its
+transcription became — `note`, the reader's own account of the document if it
+left one, and `documents`. Before this, telling a run whose read stopped from
+one that never started meant looking for `draft.json` by name, which is this
+package's working file and not part of the folder a consumer is promised.
 
 #### Whether code was reviewed beside the paper
 
@@ -1102,43 +1104,37 @@ Three more say which model wrote which report, so a published review can name
 them. `identity['models']` maps each slot to the model the run was started
 with and `identity['reviewer_models']` is the ordered list the core reviewers
 were drawn from; each row of `agents` carries `assigned_model`, the plan, beside
-the `model` the agent reported running as. The two are never merged and neither
-stands in for the other: `model` is `None` when nothing observed that slot —
-no model in the session stream and no self-report — and it never falls back to
-`assigned_model`. `identity['models']` and `identity['reviewer_models']` are
-empty for a run written before 0.9.0, which recorded no models at all — empty
-means *not recorded*, never *the default*.
+the `model` its session was seen running. The observation is Claude Code's own
+account, read from the session's output; what an agent says it is running is
+never recorded. The two are never merged and neither stands in for the other:
+`model` is empty when the output named no model, and it never falls back to
+`assigned_model`. A slot that ran more than one model, over a retry or within
+one session, is recorded as the one that was not assigned.
+`identity['models']` and `identity['reviewer_models']` are empty for a run
+written before 0.9.0, which recorded no models at all — empty means *not
+recorded*, never *the default*.
 
 `identity['models_unverified']` is the third: the slots that were assigned a
-model and never reported running one. Those runs are still publishable —
+model and whose session named none. Those runs are still publishable —
 nothing was seen to disagree with the plan — but for those slots the plan is
 all there is, and `REVIEW.md` and `REVIEW.txt` carry the same sentence under
 **Models unverified**. Show it beside `identity['models']` rather than showing
 the assignment alone.
 
-A slot that ran a *different model family* from the one it was assigned is a
-different matter. That run did not run the models it is filed under, and no
-later reading of the folder repairs it: `read_run` names the slot, the assigned
-model and the observed one in `problems` and again in
-`not_publishable_reasons`, so `publishable` is `False`. A different *version* of
-the same family is not a mismatch — which version a family alias resolves to is
-the login's business and the observed id is simply what gets reported — so it
-is neither a problem nor a reason. Compare families, not ids, if you do this
-yourself: `peerreviewagents.plugin.models.substituted(assigned, observed)` is
-the rule both the reader and the report use.
-
-One start-up refusal is worth knowing about if you launch runs yourself.
-Before Claude Code 2.1.251, `CLAUDE_CODE_SUBAGENT_MODEL` outranked both the
-per-spawn model override the plugin sends and the agent files, so with it set
-every agent in the run would be the one model it names while `protocol.json`
-recorded the per-slot plan. `peerreview review` refuses to start in that
-situation — one `ValueError` before the probe, naming the variable, the version
-and what to do — and refuses the same way when `claude --version` cannot be
-read at all, because "new enough" is not something an unreadable version says.
-The variable is never unset: it is the user's, and a process that quietly
-removed it would be overriding a deliberate choice. Unset it in the environment
-you launch from, or launch from Claude Code 2.1.251 or newer, where it ranks
-below both and the plan holds.
+A slot that ran *any model other than the one it was assigned* is a different
+matter, and another version of the same family counts. Every session is started
+with the full id, so `claude-sonnet-5-5` where `claude-sonnet-5-6` was assigned
+is a substitution like any other. That run did not run the models it is filed
+under, and no later reading of the folder repairs it: `read_run` names the slot,
+the assigned model and the observed one in `problems` and again in
+`not_publishable_reasons`, so `publishable` is `False`. It applies to every
+slot, the reader and the citation workers included, and `read_fix_check` names
+the same line in `file_problems`. The one tolerance is spelling: a trailing
+release date (`-20260901`) or a context-window suffix (`[1m]`) on the assigned
+id is that model. `peerreviewagents.plugin.models.substituted(assigned,
+observed)` is the rule both the reader and the report use. A folder written
+before this rule is read by it too, so an older run whose agents answered as
+another version of the family now reads as not publishable.
 
 Four rules it enforces so you do not have to:
 
@@ -1584,7 +1580,8 @@ worker slots are named `cite-1`, `cite-2`, … and appear in `run['agents']` and
 in `protocol.json` with `assigned_model` and the observed `model` like every
 other slot, with `role` `citation-worker`. They are deliberately not required
 slots: a worker that never reported does not block `write_review` and is not a
-reason a run is unpublishable. A caller reaching `ingest` directly passes
+reason a run is unpublishable. A worker that ran a model it was not assigned
+is one, as it is for every slot. A caller reaching `ingest` directly passes
 `citation_workers` and `citation_worker_model` to it.
 
 ### The status rule
@@ -1668,10 +1665,9 @@ real, but they are not the review, and the reason says so.
 
 **`problems` is not a gate.** `publishable` and `not_publishable_reasons` are
 the gate; `problems` is for showing. The fourth condition above is `problems`
-*as it stands when the flag is decided*, and three kinds of line are appended to
-it afterwards on purpose: the citation stage lines, the line for a ledger that
-could not be read, and the line for a citation worker that ran a substituted
-model. None of them is a reason against publishing, and each of them is
+*as it stands when the flag is decided*, and two kinds of line are appended to
+it afterwards on purpose: the citation stage lines, and the line for a ledger
+that could not be read. Neither is a reason against publishing, and each is
 something a reader should see. So **a publishable run can come back with a
 non-empty `problems`**, and that is the normal case for any run with an
 unfinished citation table. An application that treats a non-empty `problems` as
@@ -2307,6 +2303,10 @@ run = read_run(folder)                 # or review.read(), which is the same
   what the conversion read out of the PDF, so a fixture can be about a
   *printed* detail — a DOI no registry holds, or a printed year the record
   disagrees with — which the manuscript on disk may not print at all.
+- **A slot that ran another model is `ran_as=`,** `{slot: model}`:
+  `ran_as={'core-1': 'claude-sonnet-5-5'}` is a run whose `read_run` names the
+  substitution and withholds the review, and `''` is a session that named no
+  model. Every slot left out is seen running what it was assigned
 - **A run blocked at start-up is `missing=`,** one line saying there is nothing
   to run the agents with, the way `claude` that is not installed is nothing:
   `scripted_review('paper.pdf', folder, missing='claude is not installed')` goes

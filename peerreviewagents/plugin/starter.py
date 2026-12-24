@@ -551,7 +551,7 @@ def review(pdf, out, reviewers=3, arm=DEFAULT_ARM, literature_cutoff=None, track
     The summary is a dict, not an exit code: ``status``, ``blocked_reason``,
     the run and review folders, the arm, the wall time, the tokens in total and
     per agent, the models each slot was asked to run (``models_requested``) and
-    the models the agents reported running (``models``), and the counts the
+    the models the agents were seen running (``models``), and the counts the
     server recorded. ``stage`` says how far the run got — ``startup`` means
     nothing was spent. :func:`exit_code` turns it into a process status, and
     nothing here prints: the command prints, a library caller reads the dict
@@ -730,7 +730,8 @@ def review(pdf, out, reviewers=3, arm=DEFAULT_ARM, literature_cutoff=None, track
         'tokens_by_agent': {row['label']: row['observed_tokens']
                             for row in sorted(budget.rows, key=lambda r: r['label'])},
         # Two different facts: what was asked for, per slot, and what the
-        # agents reported running. They disagree when a model was substituted.
+        # sessions named as answering. They disagree when a model was
+        # substituted.
         'models_requested': dict(wanted),
         'models': sorted({row['model'] for row in budget.rows if row['model']}),
         'agents_run': len(budget.rows),
@@ -879,7 +880,7 @@ def check_fixes(pdf, out, problems, per_agent_tokens=FIX_PER_AGENT_TOKENS,
 
     The summary is a dict, not an exit code: ``status``, ``blocked_reason``,
     the run and review folders, the wall time, the tokens, the models asked for
-    and the models the agents reported running, and the check's own counts —
+    and the models the agents were seen running, and the check's own counts —
     ``problems``, ``checked``, ``counts`` per verdict, ``not_checked``.
     :func:`exit_code` turns it into a process status and nothing here prints.
     :func:`peerreviewagents.read_fix_check` is the reading of the folder it

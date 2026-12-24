@@ -113,10 +113,11 @@ for a caller that sets them instead, and an explicit `ingest` argument wins
 over the environment. Nothing here is gated on billing or usage: which models a
 login may run is yours to decide.
 
-Each agent is started with its family alias as a per-spawn override, which is
-what Claude Code takes, and the pinned version is what the run records —
+Each agent is started with the full id it was assigned, and the run records it:
 `models` in `protocol.json`, `assigned_model` on each agent and each row of
-`reviewer_provenance`, beside the `model` the agent reported running as.
+`reviewer_provenance`, beside the `model` Claude Code says answered. A slot that
+ran any other model, another version of the same family included, is named in
+`problems` and the run is not publishable.
 
 **A model this login cannot run is a refusal, not a substitution.** Claude Code
 answers a model it may not run by quietly running another, so a run that asked

@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 
+from peerreviewagents import agents as agent_pack
 from peerreviewagents import names
 from peerreviewagents.agents import definition
 from peerreviewagents.plugin import claude_code
@@ -263,8 +264,8 @@ def test_a_session_that_answers_is_reported_as_it_ran_not_as_it_was_asked(tmp_pa
     task = task_for(model='claude-opus-5-5')
     install(tmp_path, monkeypatch, events=[
         init_event(task),
-        assistant(tokens=40_000, calls=2),
-        assistant(text='done', tokens=50_000, calls=1),
+        assistant(tokens=40_000, calls=2, model='claude-haiku-5-5'),
+        assistant(text='done', tokens=50_000, calls=1, model='claude-haiku-5-5'),
         result_event({'ok': True}, model='claude-haiku-5-5', tokens=90_000)])
     outcome = ClaudeCodeRunner().run(task)
     assert outcome.ending == agent_runner.ANSWERED and outcome.closed
@@ -277,6 +278,33 @@ def test_a_session_that_answers_is_reported_as_it_ran_not_as_it_was_asked(tmp_pa
     assert outcome.record['result']['num_turns'] == 4
     assert outcome.record['rate_limits'] == []
     assert outcome.seconds > 0
+
+
+def test_every_agent_is_started_with_the_full_id_it_was_assigned(tmp_path):
+    """``--model`` takes a full name, so no slot is started with a family alias."""
+    for name in agent_pack.names():
+        full = claude_code.model_plan.ALIASES['sonnet']
+        command = ClaudeCodeRunner().command(task_for(name, model=full), tmp_path)
+        assert command[command.index('--model') + 1] == full
+
+
+def test_one_message_from_another_version_is_the_model_reported(tmp_path, monkeypatch):
+    """A session that changed model part way is not a session that ran the plan."""
+    install(tmp_path, monkeypatch, events=[
+        init_event(task_for()), assistant(model='claude-sonnet-5-6'),
+        assistant(model='claude-sonnet-5-5'), assistant(model='<synthetic>'),
+        assistant(model='claude-sonnet-5-6'), result_event({'ok': True})])
+    outcome = ClaudeCodeRunner().run(task_for(model='claude-sonnet-5-6'))
+    assert outcome.model == 'claude-sonnet-5-5'
+    assert outcome.record['models'] == ['claude-sonnet-5-6', 'claude-sonnet-5-5']
+
+
+def test_a_session_whose_output_names_no_model_is_reported_as_unknown(tmp_path, monkeypatch):
+    install(tmp_path, monkeypatch, events=[
+        init_event(task_for()), assistant(model=None), result_event({'ok': True}, model='')])
+    outcome = ClaudeCodeRunner().run(task_for(model='claude-sonnet-5-6'))
+    assert outcome.ending == agent_runner.ANSWERED
+    assert outcome.model == '', 'never the id it was started with'
 
 
 def test_both_pipes_are_read_so_a_loud_session_cannot_wedge(tmp_path, monkeypatch):
@@ -649,12 +677,13 @@ def test_the_tokens_an_answer_and_the_model_are_read_defensively():
     assert claude_code.answer_of({'result': '[1, 2]'}) is None, 'an answer is an object'
 
     assert claude_code.ran_as({'modelUsage': {'x': {'canonicalModel': 'claude-opus-5-5'}}},
-                              {'claude-haiku-5-5'}) == 'claude-opus-5-5'
-    assert claude_code.ran_as({'modelUsage': {'claude-fable-5-2': {}}}, set()) == \
-        'claude-fable-5-2'
-    assert claude_code.ran_as({}, {'claude-sonnet-5-5', 'claude-haiku-5-5'}) == \
-        'claude-haiku-5-5', 'the assistant messages, sorted, when the result will not say'
-    assert claude_code.ran_as({}, set()) == ''
+                              ['claude-haiku-5-5']) == ['claude-haiku-5-5'], \
+        'the messages that answered, before what the session was billed for'
+    assert claude_code.ran_as({'modelUsage': {'x': {'canonicalModel': 'claude-opus-5-5'}}},
+                              []) == ['claude-opus-5-5']
+    assert claude_code.ran_as({'modelUsage': {'claude-fable-5-2': {}}}, []) == \
+        ['claude-fable-5-2']
+    assert claude_code.ran_as({}, []) == []
 
     assert claude_code.events_of('{"type": "result"}') == {'type': 'result'}
     assert claude_code.events_of('not json') is None

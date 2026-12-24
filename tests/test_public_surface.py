@@ -226,7 +226,7 @@ def test_read_run_says_what_state_the_manuscript_is_in(tmp_path):
     workspace = review.parent / names.MANUSCRIPT_DIRECTORY
     assert read_run(review)['manuscript'] == {
         'state': 'absent', 'sealed': False, 'reason': '', 'reader_model': '',
-        'lost_pages': [], 'note': '', 'documents': [], 'folder': None}
+        'reader_model_assigned': '', 'lost_pages': [], 'note': '', 'documents': [], 'folder': None}
 
     # The draft the converter writes, before anything sealed it.
     workspace.mkdir(parents=True)

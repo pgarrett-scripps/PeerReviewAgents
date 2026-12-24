@@ -497,14 +497,14 @@ def reviewer(slot):
     slot.submit_finding(title=f'{slot.slot} raised one problem',
                         line=line, quote=quote, severity='major',
                         comment='The sentence asserts more than the passage behind it shows.')
-    slot.submit_report('What I read and what I raised.', model=slot.model)
+    slot.submit_report('What I read and what I raised.')
 
 
 def nothing_found(slot):
     """One reviewer with nothing to raise: read the paper, close the slot empty."""
     slot.whole_paper()
     slot.submit_report('I read the manuscript and found nothing to raise.',
-                       none_found=True, model=slot.model)
+                       none_found=True)
 
 
 def editor(slot):
@@ -525,7 +525,7 @@ def editor(slot):
         significance='Would matter to the field if it holds.',
         strength_of_evidence='Partly supported; the main comparison is underpowered.',
         verdict_reasoning='The claim is plausible but the evidence shown is thin.')
-    slot.submit_report('The pooled review is above.', model=slot.model)
+    slot.submit_report('The pooled review is above.')
 
 
 def checker(slot):
@@ -546,8 +546,7 @@ def code_checker(slot):
         slot.submit_code_check(claim['finding_uid'], 'not-shown',
                                searches=[looked or 'def '],
                                note='The snapshot does not hold the step this finding assumes.')
-    slot.submit_report('What I looked for in the snapshot, and what it does not show.',
-                       model=slot.model)
+    slot.submit_report('What I looked for in the snapshot, and what it does not show.')
 
 
 def citation_worker(slot):
@@ -667,7 +666,7 @@ def _answer_of(slot):
         stored = [row for row in slot.answers('submit_finding')
                   if isinstance(row, dict) and row.get('finding_uid')]
         return {'closed': closed, 'findings_stored': len(stored),
-                'none_found': not stored, 'model': slot.model,
+                'none_found': not stored,
                 'summary': f'{slot.slot} filed {len(stored)} finding(s).'}
     if slot.role == 'editor':
         rows = [row for arguments, named in slot.given('submit_issues')
@@ -677,7 +676,7 @@ def _answer_of(slot):
         required = sum(1 for one in severities if one in ('major', 'moderate'))
         return {'accepted': bool((slot.last('submit_editor') or {}).get('accepted')),
                 'closed': closed, 'issues': len(rows), 'required_changes': required,
-                'suggestions': len(rows) - required, 'model': slot.model,
+                'suggestions': len(rows) - required,
                 'summary': f'the editor grouped the findings into {len(rows)} issue(s).'}
     if slot.role == 'code-check':
         verdicts = [(named.get('verdict') if 'verdict' in named
@@ -688,7 +687,6 @@ def _answer_of(slot):
                 'confirmed': sum(1 for one in verdicts if one == 'confirmed'),
                 'contradicted': sum(1 for one in verdicts if one == 'contradicted'),
                 'not_shown': sum(1 for one in verdicts if one == 'not-shown'),
-                'model': slot.model,
                 'summary': f'the code check answered {len(verdicts)} claim(s).'}
     if slot.role == 'fix-check':
         verdicts = [(named.get('verdict') if 'verdict' in named
@@ -699,10 +697,10 @@ def _answer_of(slot):
                 'fixed': sum(1 for one in verdicts if one == 'fixed'),
                 'not_fixed': sum(1 for one in verdicts if one == 'not-fixed'),
                 'cannot_tell': sum(1 for one in verdicts if one == 'cannot-tell'),
-                'model': slot.model, 'summary': summary}
+                'summary': summary}
     if slot.role == 'citation-worker':
         return {'judged': slot.count('submit_citation_verdict')}
-    return {'closed': closed, 'summary': summary, 'model': slot.model}
+    return {'closed': closed, 'summary': summary}
 
 
 class _Seat:
@@ -912,7 +910,8 @@ def scripted_read(paper, folder, reader=None, *, pieces=(), title='', supplement
 
     ``missing=`` is a runner that cannot run anything, as
     :func:`scripted_review` documents it — a folder with no read in it at all,
-    because a run blocked at start-up never reaches this stage.
+    because a run blocked at start-up never reaches this stage. ``ran_as=`` is
+    documented there too.
 
     Returns a :class:`ScriptedRead`.
     """
@@ -958,7 +957,7 @@ def scripted_fix_check(paper, folder, problems, scripts=None, *, title='', suppl
     reader failed. The same is true of a review: both are the one stage with a
     fallback behind it.
 
-    ``tokens=``, the ceilings and ``missing=`` work as in
+    ``tokens=``, the ceilings, ``ran_as=`` and ``missing=`` work as in
     :func:`scripted_review`.
 
     Returns a :class:`ScriptedFixCheck`.
@@ -1020,6 +1019,11 @@ def scripted_review(paper, folder, scripts=None, *, title='', supplements=None,
     review that writes a whole folder: one core reviewer and the editor, no
     specialists. ``arm='full-two-track'`` with ``code=`` adds the code lane and
     the ``code-check`` slot, which is scriptable like any other.
+
+    ``ran_as=`` is ``{slot: model}`` for the slots whose session answered as a
+    model other than the one they were assigned, which is the way to a run
+    whose ``read_run()`` names a substitution; ``''`` is a session whose output
+    named no model. Every slot left out is seen running its assigned model.
 
     A folder whose manuscript is already sealed — one :func:`scripted_read`
     left behind — plans no Read stage, which is how a fixture reviews a
@@ -1384,7 +1388,7 @@ class CannedLookups:
 
 def _run(paper, folder, held, refusal, scripts, *, pieces=(), title='', supplements=None,
          problems=None, tokens=1000, missing='', offline=False, lookups=None,
-         references=None, **plan):
+         references=None, ran_as=None, **plan):
     """One scripted run, start to finish, through the orchestrator.
 
     The whole of what the three helpers share: the draft pre-written where a
@@ -1402,15 +1406,20 @@ def _run(paper, folder, held, refusal, scripts, *, pieces=(), title='', suppleme
     is put back afterwards, the way the attached run is. *lookups* goes in at
     the same seam and is the same arrangement with answers in it, so the two
     are exclusive — a table of answers is not a machine with no route out.
+
+    *ran_as* is ``{slot: model}`` for the slots seen running something other
+    than their plan, with ``''`` for one whose session named no model.
     """
     paper, folder = Path(paper), Path(folder)
+    ran_as = dict(ran_as or {})
     if lookups is not None and offline:
         raise ValueError('offline=True is no network at all and lookups= is a network that '
                          'answers: give one or the other, not both')
     _prepare(paper, folder, pieces, title, supplements, references)
     seat = _Seat(scripts, refusal, tokens=tokens)
-    runner = agent_runner.ScriptedRunner({'*': seat}, tokens=seat.tokens_for,
-                                         missing=missing)
+    runner = agent_runner.ScriptedRunner(
+        {'*': seat}, tokens=seat.tokens_for, missing=missing,
+        ran_as=lambda task: ran_as.get(task.label.split('#')[0], task.model))
     # One process serves one run: an ingest is refused while another run is
     # attached, and the run this opens is detached again after. A consumer's
     # suite drives several of these in one process, and a server that is still

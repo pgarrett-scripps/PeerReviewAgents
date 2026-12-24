@@ -266,22 +266,28 @@ def answer_of(result):
     return None
 
 
-def ran_as(result, seen):
-    """The model the session actually ran, by its own account.
+#: What the CLI writes as the model of a message it made up itself (an API
+#: error shown as text, for one). No model answered it.
+SYNTHETIC = '<synthetic>'
 
-    Asked of the result's ``modelUsage`` first, which names the canonical model
-    per model actually billed, and of the assistant messages second. Never
-    taken from what we asked for: a substituted model that nobody noticed is
-    the failure this reads around.
+
+def ran_as(result, seen):
+    """Every model that answered in this session, by the CLI's own account.
+
+    The model named on each assistant message, and failing those the models the
+    result's ``modelUsage`` bills. Empty when the output names neither. Never
+    taken from what we asked for, from what the session said it was starting
+    with, or from anything the agent wrote: a substituted model that nobody
+    noticed is the failure this reads around.
     """
+    if seen:
+        return list(seen)
     usage = result.get('modelUsage') or result.get('model_usage') or {}
-    if isinstance(usage, dict):
-        for name, row in usage.items():
-            if isinstance(row, dict) and row.get('canonicalModel'):
-                return str(row['canonicalModel'])
-            if name:
-                return str(name)
-    return sorted(seen)[0] if seen else ''
+    if not isinstance(usage, dict):
+        return []
+    named = [str((isinstance(row, dict) and row.get('canonicalModel')) or name or '')
+             for name, row in usage.items()]
+    return [name for name in named if name]
 
 
 def pump(stream, lines):
@@ -387,10 +393,10 @@ class ClaudeCodeRunner(Runner):
 
     def run(self, task):
         if not task.address:
-            return Outcome(ending=FAILED, model=task.model,
+            return Outcome(ending=FAILED,
                            detail='no tool server address was given to this agent')
         if not executable(self.binary):
-            return Outcome(ending=FAILED, model=task.model, detail=MISSING_CLAUDE)
+            return Outcome(ending=FAILED, detail=MISSING_CLAUDE)
         # The working directory is empty and thrown away: there is nothing in
         # it to read even if the agent found a way to look, and no project
         # settings or CLAUDE.md to be found above it that is ours.
@@ -411,7 +417,7 @@ class ClaudeCodeRunner(Runner):
         lines, tail, events = queue.Queue(), [], []
         threading.Thread(target=pump, args=(child.stdout, lines), daemon=True).start()
         threading.Thread(target=drain, args=(child.stderr, tail), daemon=True).start()
-        state = {'tokens': 0, 'parts': {}, 'peak': 0, 'calls': 0, 'models': set(),
+        state = {'tokens': 0, 'parts': {}, 'peak': 0, 'calls': 0, 'models': [],
                  'result': None, 'init': None, 'stop': '', 'last': '', 'said': None,
                  'limits': [], 'messages': {}, 'anonymous': 0, 'startup': ''}
         open_stream = True
@@ -460,8 +466,9 @@ class ClaudeCodeRunner(Runner):
             return
         if kind == 'assistant':
             message = event.get('message') or {}
-            if message.get('model'):
-                state['models'].add(str(message['model']))
+            named = str(message.get('model') or '')
+            if named and named != SYNTHETIC and named not in state['models']:
+                state['models'].append(named)
             self._count(message, state)
             for block in message.get('content') or ():
                 if not isinstance(block, dict):
@@ -566,7 +573,8 @@ class ClaudeCodeRunner(Runner):
     def _outcome(self, task, state, started, tail, events, directory):
         seconds = time.monotonic() - started
         result = state['result'] or {}
-        record = {'init': self._connected(task, state), 'result': {
+        ran = ran_as(result, state['models'])
+        record = {'models': ran, 'init': self._connected(task, state), 'result': {
             key: result.get(key) for key in ('subtype', 'is_error', 'num_turns', 'duration_ms',
                                              'session_id')},
                   'rate_limits': list(state['limits'])}
@@ -589,7 +597,9 @@ class ClaudeCodeRunner(Runner):
         elif not stop and answer is None:
             ending = SILENT
         common = {'tokens': state['tokens'], 'usage': self._usage(state),
-                  'model': ran_as(result, state['models']) or task.model,
+                  # Empty when the output named no model. The one we asked for
+                  # is in the plan and is never written here as if seen.
+                  'model': model_plan.observed_of(task.model, ran),
                   'tool_calls': state['calls'], 'seconds': seconds, 'record': record}
         if ending == ANSWERED:
             if note:

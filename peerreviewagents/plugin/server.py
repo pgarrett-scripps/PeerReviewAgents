@@ -591,11 +591,6 @@ class Agent:
     call_budget: int
     sees: tuple
     investigation: object = None
-    # What a slot that files no report says it is running. A citation worker
-    # closes no stage, so `submit_report`'s `model` never reaches it, and
-    # without this the run would record an assigned model for the workers and
-    # nothing observed. It stays the observation: never the plan.
-    observed: str = None
     calls: int = 0
     # Which parts of which document this holder has actually been served, by
     # document name. A finding is refused until the whole of paper.md is in
@@ -889,6 +884,10 @@ class Run:
         self.pdf = str(Path(pdf).resolve())
         self.salt = secrets.token_hex(16)
         self.agents = {}
+        # ``{slot: [model, ...]}``: every model the runner saw answer in a slot,
+        # over all its attempts. On the run and not on the holder, because a
+        # retry replaces the holder. See :meth:`observe`.
+        self.observed = {}
         self.tokens = {}
         self.slot_calls = {}
         self.findings = []
@@ -2257,10 +2256,10 @@ class Run:
             'literature_cutoff': self.cutoff,
             'version': WORKFLOW_VERSION,
             'finding_schema_version': FINDING_SCHEMA_VERSION,
-            # Which model read this manuscript against its page images. A
-            # published review is read beside the text it was written about,
-            # and what the reader did to that text is the manuscript's own
-            # ``ai_read`` account, which says whether it sealed at all.
+            # Which model was asked to read this manuscript against its page
+            # images. Which one did, and what it did to the text, is the
+            # manuscript's own ``ai_read`` account, which says whether it
+            # sealed at all.
             'reader_model': self.models.get('reader'),
             'reader_tool_allowance': self.reader_allowance(),
             'independent_tool_allowance': CALL_BUDGET['core'],
@@ -2280,7 +2279,7 @@ class Run:
             'issue_batch_limit': issue_model.issue_batch_limit(len(self.pooled())),
             'agents': {slot: {'role': agent.role, 'track': agent.track,
                               'attempt': agent.attempt, 'tool_calls': agent.calls,
-                              'model': (agent.report or {}).get('model') or agent.observed,
+                              'model': self.model_seen(slot),
                               'assigned_model': self.models.get(slot),
                               'allowed_tools': list(agent.allowed)}
                        for slot, agent in sorted(self.agents.items())},
@@ -2289,6 +2288,32 @@ class Run:
 
     def write_manifest(self):
         write(self.review / 'manifest.json', self.provenance())
+
+    def model_seen(self, slot):
+        """The model a slot was seen running, or ``None`` when none was named."""
+        return model_plan.observed_of(self.models.get(slot), self.observed.get(slot)) or None
+
+    def observe(self, slot, model):
+        """Record which model the runner saw answer in *slot*, everywhere it is kept.
+
+        Known only once the session has ended, which is after the slot filed
+        its report or sealed the manuscript, so those files are written with no
+        model and completed here. A slot nothing was observed for keeps the
+        empty value: the plan is recorded beside it and never in its place.
+        """
+        self.observed.setdefault(slot, []).append(str(model))
+        seen = self.model_seen(slot)
+        agent = self.agents.get(slot)
+        if agent is not None and agent.report:
+            agent.report['model'] = seen
+            filed = agent.out / 'report.json'
+            write(filed, {**read(filed), 'model': seen})
+        account = (self.base.manifest or {}).get('ai_read') if self.base is not None else None
+        if slot in self.reader_slots and isinstance(account, dict) and account.get('read'):
+            account['reader_model'] = seen
+            kept = self.workspace / 'manifest.json'
+            write(kept, {**read(kept), 'ai_read': account})
+        self.write_protocol()
 
 
 # ``opener`` is the one seam the citation ledger's lookups go through. It is
@@ -2302,6 +2327,18 @@ def current():
     if run is None:
         raise ValueError('No run yet. Call ingest first.')
     return run
+
+
+def observed_model(slot, model):
+    """Tell the run which model the runner saw answer in *slot*.
+
+    Not a tool: no agent can reach it, because what an agent says it is running
+    is not an observation. The runner calls it with what the session's own
+    output named, and does not call it when the output named nothing.
+    """
+    run = STATE['run']
+    if run is not None and slot and model:
+        run.observe(slot, model)
 
 
 # -- tools ------------------------------------------------------------------
@@ -2353,8 +2390,8 @@ def ingest(pdf: str, out: str, reviewers: int = 3, arm: str = DEFAULT_ARM,
     model to set. Anything omitted here falls back to what the launcher asked for
     in the environment, then to the defaults in ``models.py`` — one merge,
     ``models.settle``, the same one the launcher plans from. The answer's
-    ``models`` says which model each slot is to run, and ``spawn`` is the
-    override to pass that agent.
+    ``models`` says which model each slot is to run, as the full id to start it
+    with.
 
     ``citation_workers`` is how many Haiku workers judge the in-text citations
     against the sources the server resolved, and ``citation_worker_model``
@@ -2554,12 +2591,9 @@ def summary_of(run):
         # server's own allowance cannot drift away from the allowance.
         'citation_worker_allowance': (CALL_BUDGET['citation-worker']
                                       if run.citations_enabled() else None),
-        # The model each slot is to run, and `spawn` — the value to pass as
-        # that agent's model override. They differ only in form: the override
-        # is the family alias, and `model` is the version written down.
-        'models': [{'slot': slot, 'model': model,
-                    'spawn': model_plan.spawn_name(model)}
-                   for slot, model in run.models.items()],
+        # The model each slot is to run, as the full id its session is started
+        # with.
+        'models': [{'slot': slot, 'model': model} for slot, model in run.models.items()],
         'sections': run.index() if sealed else [],
         'documents': run.documents() if sealed else [],
         'literature_cutoff': run.cutoff,
@@ -3218,7 +3252,10 @@ def seal_manuscript(agent_token: str, note: str = '') -> dict:
                          + str(READER_NOTE_CHARACTERS) + '. It is the few things a reviewer needs '
                          'to know about the document, not a report of the stage.')
     tally = engine_reader.tally(run.draft)
-    account = {'read': True, 'reader_model': agent.observed or run.models.get('reader'),
+    # The reader is still running, so what model it is has not been seen yet:
+    # `Run.observe` fills `reader_model` in when its session ends.
+    account = {'read': True, 'reader_model': None,
+               'reader_model_assigned': run.models.get('reader'),
                'reader_slot': agent.slot, 'attempt': agent.attempt,
                'pages_viewed': tally['pages_viewed'], 'pages': tally['pages'],
                'actions': tally['pieces'], 'gone': tally['gone'],
@@ -3533,6 +3570,8 @@ def submit_report(agent_token: str, summary=None, limitations=None,
 
     Pass ``none_found`` with an empty-handed summary rather than inventing a
     finding. A specialist's ``report_markdown`` is written to ``audit_<track>.md``.
+    ``model`` is accepted and not recorded: which model ran is taken from the
+    session's own output, never from what the agent says it is.
 
     ``summary``, ``investigation_summary``, ``model`` and ``report_markdown``
     are text; ``limitations`` and ``discarded_hypotheses`` are lists of strings;
@@ -3615,7 +3654,9 @@ def submit_report(agent_token: str, summary=None, limitations=None,
                     'limitations': list(limitations or []),
                     'investigation_summary': investigation_summary,
                     'discarded_hypotheses': list(discarded_hypotheses or []),
-                    'none_found': bool(none_found and not mine), 'model': model or None,
+                    'none_found': bool(none_found and not mine),
+                    # Filled in by `Run.observe` when this session ends.
+                    'model': None,
                     'tool_calls': agent.calls, 'findings': len(mine), 'closed': now()}
     write(agent.out / 'report.json', {**agent.report, 'finding_uids': [f['finding_uid']
                                                                        for f in mine]})
@@ -5155,10 +5196,8 @@ def claim_citation_batch(agent_token: str, size: int = CITATION_BATCH, model: st
     """Citation worker only: take the next batch of in-text uses to judge.
 
     Each row is one citing sentence and the stored source text for the work it
-    cites. Nobody else is given the rows you claim. Pass the model you are
-    actually running as ``model``: a worker files no report, so this is the only
-    place the run learns what ran, and it is recorded as the observation, never
-    as the plan.
+    cites. Nobody else is given the rows you claim. ``model`` is accepted and
+    not recorded: which model ran is taken from the session's own output.
     """
     agent, refused = _ledger_call(agent_token, 'claim_citation_batch')
     if refused:
@@ -5167,9 +5206,6 @@ def claim_citation_batch(agent_token: str, size: int = CITATION_BATCH, model: st
     left = {'calls_left': agent.call_budget - agent.calls}
     if type(size) is not int or not 1 <= size <= MAX_CITATION_BATCH:
         return rejection(f'Claim 1 to {MAX_CITATION_BATCH} citation uses at a time.', **left)
-    if model:
-        agent.observed = model_plan.normalize(model)
-        run.write_protocol()
     try:
         rows = citation_ledger.batch(run.citations, agent.slot, size=size,
                                      stale_seconds=CITATION_CLAIM_SECONDS)
@@ -5508,7 +5544,7 @@ def _issues_document(run):
         'findings_by_track': counts,
         'reviewer_count': run.reviewers,
         # `assigned_model` is the plan — what the run asked that slot to run —
-        # and `model` is the observation, what the agent reported running as.
+        # and `model` is the observation, what the session's output named.
         # Both are published, never one in place of the other: a reader can see
         # the observation disagree with the plan, or see that nothing observed
         # the slot at all, and neither reads as the other.

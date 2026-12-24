@@ -698,6 +698,8 @@ def report_blocks(run, workspace=None):
     for limit in runtime.get('rate_limits') or []:
         blocks.append(('labeled', 'Rate limit', str(limit.get('reason'))))
     blocks += _agent_table(agents)
+    for line in model_plan.substitutions(agents):
+        blocks.append(('labeled', 'Model substituted', line + '.'))
     # A slot nothing observed does not hold a review back, but a page showing
     # `Model asked` for it and nothing beside it would read as agreement. The
     # line says plainly that those slots are unverified. See `models.unverified`.

@@ -542,7 +542,7 @@ def _identity(manifest, protocol, paper, pdf_from_startup=None, problems=None, a
         'models': _models(protocol.get('models'), plan.get('models')),
         'reviewer_models': _reviewer_models(protocol.get('reviewer_models'),
                                             plan.get('reviewer_models')),
-        # The slots that were assigned a model and never reported running one.
+        # The slots that were assigned a model and whose session named none.
         # Not a problem and not a reason the review cannot be published — a
         # slot nothing observed is not a slot that ran something else — but the
         # plan for those slots is a plan nobody checked, and an application
@@ -585,10 +585,14 @@ def _manuscript(workspace, paper):
         # manifest: the Read stage was off, a reader failed twice and the run
         # sealed as converted, or the pieces are an application's own source.
         'reason': str(read.get('reason') or '') if not read.get('read') else '',
-        # The model that read the pages, or that wrote the pieces an
+        # The model seen reading the pages, or that wrote the pieces an
         # application composed with a model. Empty for a manuscript that is
-        # the converter's reading throughout.
+        # the converter's reading throughout, and for one read by a session
+        # that never named its model.
         'reader_model': str(read.get('reader_model') or read.get('ai_model') or ''),
+        # The model that was asked to read them, which is the plan and never
+        # stands in for the line above.
+        'reader_model_assigned': str(read.get('reader_model_assigned') or ''),
         # Each page the converter returned nothing from, with the document and
         # lines its transcription became. Empty for a manuscript that lost no
         # page, and for one sealed before this was recorded.
@@ -713,6 +717,7 @@ def _read_reading(progress, runtime, problems):
                 'reason': stated.get('reason') or None,
                 'sealed': stated.get('sealed', True) is not False,
                 'model': stated.get('model') or None,
+                'assigned_model': stated.get('assigned_model') or None,
                 'attempts': stated.get('attempts') if isinstance(stated.get('attempts'), int)
                 else None,
                 'pages': _count(stated.get('pages')),
@@ -732,7 +737,7 @@ def _read_reading(progress, runtime, problems):
     return {'reader_failed': bool(live.get('reader_failed')),
             'reason': live.get('reason') or None,
             'sealed': bool(live.get('sealed')),
-            'model': None, 'attempts': None,
+            'model': None, 'assigned_model': None, 'attempts': None,
             'pages': None, 'pages_viewed': None, 'actions': None, 'tool_calls': None}
 
 
@@ -965,16 +970,14 @@ def publishable_reasons(status, findings_source, guard_status, problems, quarant
     wrote them. The caller passes it only when the run holds issues at all: an
     editor-less run nobody raised anything in has nothing that needed grouping.
 
-    **A slot that ran a different model family than it was assigned** stops it
-    too, and each one is its own reason. Claude Code substitutes a model it may
-    not run rather than refusing, and a substitution inside the session happens
-    after every check this package can make up front: the run then reads as an
-    arm nobody ran, and publishing it would attribute a report to a model that
-    never wrote it. ``substitutions`` holds those lines — see
-    :func:`peerreviewagents.plugin.models.substitutions`, which also decides
-    what is not one: the same family at another version is the version that
-    family resolved to on this login, and the observed id is what gets
-    reported.
+    **A slot that ran any model but the one it was assigned** stops it too,
+    another version of the same family included, and each one is its own
+    reason. Claude Code can substitute a model it may not run rather than
+    refusing, and a substitution inside the session happens after every check
+    this package can make up front: the run then reads as an arm nobody ran,
+    and publishing it would attribute a report to a model that never wrote it.
+    ``substitutions`` holds those lines — see
+    :func:`peerreviewagents.plugin.models.substitutions`.
     """
     reasons = []
     if status == COMPLETE_WITHOUT_FINDINGS:
@@ -1042,12 +1045,11 @@ def read_run(path):
         of the authors' code that disproved it. A review with no findings in it
         is publishable when the reviewers raised nothing, and when every
         finding they raised was disproved by the code; it is not when the guard
-        emptied it. A slot that reported
-        running a different model family than the run assigned it is a reason
-        of its own, naming the slot, the model assigned and the model that ran:
-        the review would otherwise be attributed to a model that never wrote
-        it. Another version of the same family is not a reason — that is the
-        version the family resolved to, and ``agents[].model`` reports it.
+        emptied it. A slot seen running any model but the one the run assigned
+        it, another version of the same family included, is a reason of its
+        own, naming the slot, the model assigned and the model that ran: the
+        review would otherwise be attributed to a model that never wrote it.
+        The reader and the citation workers count like every other slot.
     ``cause``, ``note``
         ``cause`` is why a run that is not complete stopped — a rate limit, a
         breached token ceiling, the wall-clock limit, a stage that never
@@ -1056,7 +1058,7 @@ def read_run(path):
         without unwriting the review.
     ``problems``
         Every file that could not be read in full, named, every slot whose
-        observed model is a different family from the one it was assigned, and
+        observed model is not the one it was assigned, and
         one line per citation stage that did not finish. Empty for a whole
         folder. A reading with problems is still a reading — that is the point —
         but a consumer should not publish it or quote a number from it without
@@ -1145,9 +1147,9 @@ def read_run(path):
         core reviewers were drawn from — both empty for a run written before
         0.9.0, which pinned one model per slot in the plugin agent files.
         ``models_unverified`` names the slots that were assigned a model and
-        never reported running one: the review is still publishable, because
+        whose session named none: the review is still publishable, because
         nothing was seen to disagree with the plan, but for those slots the
-        plan is all there is. A slot that ran a *different* model family is a
+        plan is all there is. A slot that ran a *different* model is a
         different matter and is in ``problems`` and
         ``not_publishable_reasons``.
     ``manuscript``
@@ -1160,8 +1162,10 @@ def read_run(path):
         ``sealed-without-read`` for one written with no page read at all.
         ``sealed`` is that question already answered. ``reason`` says why
         nothing read the pages, in the words of whatever wrote the manifest,
-        and is empty when one did. ``reader_model`` is the model that read
-        them, or that wrote an application's own ``ai`` pieces.
+        and is empty when one did. ``reader_model`` is the model seen reading
+        them, or that wrote an application's own ``ai`` pieces, and is empty
+        when the reader's session named none; ``reader_model_assigned`` is the
+        model that was asked to.
         ``lost_pages`` is each page the converter returned nothing from, with
         the document and lines its transcription became, and ``documents`` is
         the file names the base holds.
@@ -1377,15 +1381,11 @@ def read_run(path):
     agents = _agent_rows(review, protocol, runtime, problems)
     usage = observed_usage(review, on_problem=problems.append)
 
-    # What each slot was assigned against what it reported running. It is
+    # What each slot was assigned against what it was seen running. It is
     # computed before the reasons so that the "N file(s) could not be read in
     # full" count is the files, and appended to `problems` after, because a
     # substituted model is a problem with this run's record of itself.
     swapped = model_plan.substitutions(agents)
-    # A citation worker's substitution is reported and does not withhold the
-    # review: it writes no report and no finding, and every row of its table
-    # that becomes one is re-read by the citations specialist first.
-    worker_swapped = model_plan.worker_substitutions(agents)
     # The citation stage lines are deliberately not in `problems` yet: an
     # unfinished ledger is reported, not published over, and a ledger that
     # could not be read at all is the same answer rather than a stronger one.
@@ -1398,7 +1398,7 @@ def read_run(path):
                                   issues_source=(document.get('issues_source') if issue_rows
                                                  else None),
                                   issues_source_reason=document.get('issues_source_reason'))
-    problems += swapped + worker_swapped + citation_lines
+    problems += swapped + citation_lines
 
     probe = startup.get('probe')
     if probe is not None and not isinstance(probe, dict):
@@ -1593,6 +1593,7 @@ def read_fix_check(path):
     cap = record.get('cap')
     total = record.get('problems')
     agents = _agent_rows(review, protocol, runtime, file_problems)
+    file_problems += model_plan.substitutions(agents)
     reports = {name: str(review / filename) for name, filename in
                (('fix_check', FIX_CHECK_FILE), ('markdown', 'FIXES.md'),
                 ('checks', 'fix-checks.jsonl'))

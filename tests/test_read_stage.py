@@ -291,7 +291,9 @@ def test_the_seal_is_refused_until_every_piece_and_page_is_accounted_for(tmp_pat
     assert sealed['paper_id'] == opened['paper_id']
     assert sealed['ai_read']['read'] is True
     assert sealed['ai_read']['pages_viewed'] == 2
-    assert sealed['ai_read']['reader_model'] == model_plan.DEFAULT_READER_MODEL
+    # The reader is still running when it seals, so nothing has been seen yet.
+    assert sealed['ai_read']['reader_model'] is None
+    assert sealed['ai_read']['reader_model_assigned'] == model_plan.DEFAULT_READER_MODEL
     # One call of each, counted once each: `added` is `add_piece` and nothing
     # else. `describe_figure` settled the description it wrote as well as the
     # figure it read, so a run that described nine figures and added nothing
@@ -370,9 +372,15 @@ def test_a_sealed_row_says_where_its_line_came_from_and_keeps_what_it_replaced(t
     assert manifest['pieces_per_source']['ai'] == 2, 'the description and the table'
     assert manifest['pieces_per_source']['text'] == len(rows) - 4
     assert manifest['ai_read']['read'] is True
-    assert manifest['ai_read']['reader_model'] == model_plan.DEFAULT_READER_MODEL
+    assert manifest['ai_read']['reader_model'] is None, 'unknown, and not the plan repeated'
     assert manifest['ai_read']['pages'] == 2
-    assert model_plan.DEFAULT_READER_MODEL in manifest['known_gaps']['figures']
+    assert 'written by a model' in manifest['known_gaps']['figures']
+    # The observed one is stored beside the planned one once its session ends.
+    srv.observed_model('reader', 'claude-sonnet-5-5')
+    _, _, after = base_of(run)
+    assert after == {**manifest, 'ai_read': {**manifest['ai_read'],
+                                             'reader_model': 'claude-sonnet-5-5'}}
+    assert after['ai_read']['reader_model_assigned'] == model_plan.DEFAULT_READER_MODEL
     assert 'page image' in manifest['known_gaps']['equation_confidence']
     # The draft is gone: the folder holds the manuscript and nothing that could
     # be mistaken for it.
@@ -955,6 +963,7 @@ def test_a_finding_cites_the_lines_the_seal_wrote(tmp_path):
     marks = ids_of(token)
     account_for_everything(token, marks)
     assert 'request_rejected' not in srv.seal_manuscript(token)
+    srv.observed_model('reader', model_plan.DEFAULT_READER_MODEL)
     run = srv.current()
     _, rows, _ = base_of(run)
     repaired = next(row for row in rows if row['source'] == 'ai-reconstructed'

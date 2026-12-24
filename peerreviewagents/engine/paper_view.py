@@ -92,10 +92,19 @@ paper says, and nothing here was checked against a page image, so there is no
 page to open and compare it with."""
 
 
+def was_read(base):
+    """Whether a model read this manuscript's pages, known by name or not."""
+    return bool((base.manifest.get('ai_read') or {}).get('read'))
+
+
 def reader_model(base):
-    """The model that read this manuscript's pages, or ``''`` when none did."""
+    """The model seen reading this manuscript's pages, or ``''``.
+
+    Empty when none read them, and when one did and its session never named
+    itself. :func:`was_read` is the question of whether one did.
+    """
     read = base.manifest.get('ai_read') or {}
-    return str(read.get('reader_model') or '') if read.get('read') else ''
+    return str(read.get('reader_model') or '') if was_read(base) else ''
 
 
 def reader_note(base):
@@ -136,11 +145,11 @@ def composed_by_model(base):
 def line_width(base, document):
     """The served length of each line of a document, gutter and marker included."""
     model = piece_model(base)
-    was_read = bool(reader_model(base))
+    read = was_read(base)
     widths = []
     for number, line in enumerate(base.lines.get(document, []), 1):
         piece = base.piece_at(number, document) or {}
-        marker = len(_marker(piece, model, number, was_read))
+        marker = len(_marker(piece, model, number, read))
         widths.append(len(GUTTER.format(number)) + len(line) + marker + 1)
     return widths
 
@@ -227,8 +236,8 @@ def render(base, document=paper_base.MAIN_DOCUMENT, part=1):
     start, end = ranges[part - 1]
     total = base.line_count(document)
     model = piece_model(base)
-    was_read = bool(reader_model(base))
-    if was_read:
+    read = was_read(base)
+    if read:
         header = AI_READ_HEADER + reader_note(base)
     else:
         header = AI_PIECES_HEADER if composed_by_model(base) else HEADER
@@ -240,7 +249,7 @@ def render(base, document=paper_base.MAIN_DOCUMENT, part=1):
     for number in range(start, end + 1):
         piece = base.piece_at(number, document) or {}
         line = GUTTER.format(number) + base.line_text(number, document)
-        body.append(line + _marker(piece, model, number, was_read))
+        body.append(line + _marker(piece, model, number, read))
     tail = ['']
     if part < len(ranges):
         tail.append('Lines ' + str(end + 1) + '-' + str(total) + ' are in part ' + str(part + 1)

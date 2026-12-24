@@ -747,14 +747,15 @@ def test_a_finding_cites_the_lines_it_rests_on_and_not_every_line(tmp_path):
 # -- the ledger and the files ----------------------------------------------
 
 
-def two_track_run(tmp_path, reviewers=2, model='claude-sonnet-5-5', unclosed=(), **opened):
+def two_track_run(tmp_path, reviewers=2, model=None, unclosed=(), **opened):
     """A whole run short of the editor: every stage reported, findings stored.
 
-    ``model`` is what every stage *reports* running, and anything in ``opened``
-    goes to ``ingest`` — which is how a test asks for a run whose plan and
-    whose reports disagree. A core slot named in ``unclosed`` stores its
-    finding and never calls ``submit_report``, which is the shape SPOT 0.9.0's
-    dark-kinome run ended in.
+    ``model`` is what every stage was *seen* running, the plan when left out,
+    and anything in ``opened`` goes to ``ingest`` — which is how a test asks for
+    a run whose plan and whose sessions disagree. Every stage also claims to be
+    a model it is not, which nothing may record. A core slot named in
+    ``unclosed`` stores its finding and never calls ``submit_report``, which is
+    the shape SPOT 0.9.0's dark-kinome run ended in.
     """
     open_run(tmp_path, reviewers=reviewers, **opened)
     run = srv.current()
@@ -766,7 +767,8 @@ def two_track_run(tmp_path, reviewers=2, model='claude-sonnet-5-5', unclosed=(),
                                     quote=quote, comment='...', severity='major')
         uids[f'core-{index}'] = stored['finding_uid']
         if f'core-{index}' not in unclosed:
-            close(token, model=model)
+            close(token, model='claude-says-so-9')
+            ran(run, f'core-{index}', model)
     for position, track in enumerate(srv.SPECIALIST_TRACKS):
         token = claim(f'spec-{track}')['agent_token']
         if track == 'stats':
@@ -775,10 +777,16 @@ def two_track_run(tmp_path, reviewers=2, model='claude-sonnet-5-5', unclosed=(),
                                         quote=quote, comment='...', severity='moderate',
                                         escalate=True)
             uids['spec-stats'] = stored['finding_uid']
-            close(token, model=model, report_markdown='# what I checked')
+            close(token, model='claude-says-so-9', report_markdown='# what I checked')
         else:
-            close(token, none_found=True, model=model)
+            close(token, none_found=True, model='claude-says-so-9')
+        ran(run, f'spec-{track}', model)
     return run, uids
+
+
+def ran(run, slot, model=None):
+    """What the runner does when a session ends: name the model it saw answer."""
+    srv.observed_model(slot, model or run.models[slot])
 
 
 def issue_batch(uids, severity='major', category='claims-and-conclusions'):
@@ -1190,7 +1198,10 @@ def test_a_finished_run_writes_the_files_a_consumer_reads(tmp_path):
     assert document['escalation_rulings'][0]['finding_uid'] == uids['spec-stats']
     assert document['reviewer_count'] == 2
     assert {row['slot'] for row in document['reviewer_provenance']} >= {'core-1', 'spec-stats'}
-    assert all(row['model'] == 'claude-sonnet-5-5' for row in document['reviewer_provenance'])
+    assert all(row['model'] == row['assigned_model'] for row in document['reviewer_provenance']
+               if row['slot'] != 'editor'), 'what the runner saw, not what the agent said'
+    filed = json.loads((review / 'core-1' / 'report.json').read_text(encoding='utf-8'))
+    assert filed['model'] == run.models['core-1'] and filed['finding_uids'] == [uids['core-1']]
     # The specialist audit the issue rests on is named on the issue and stays
     # on disk as the evidence behind it.
     stats = [issue for issue in document['issues']
@@ -1215,25 +1226,26 @@ def test_a_finished_run_writes_the_files_a_consumer_reads(tmp_path):
 
 
 def test_a_published_review_can_say_which_model_wrote_which_report(tmp_path):
-    """Two facts per slot: the model it was asked to run, and the one it says it ran.
+    """Two facts per slot: the model it was asked to run, and the one seen running.
 
     A review is published with the reviewer reports beside it, so the arm has to
     be legible from the folder — and a model the harness substituted has to be
     visible as a disagreement rather than written over the plan.
     """
     first, second = model_plan.DEFAULT_REVIEWER_MODELS[:2]
-    # Every agent self-reports the first reviewer's model.
+    # Every session but the editor's answers as the first reviewer's model.
     run, uids = two_track_run(tmp_path, model=first)
     editor, accepted = accept_editor(run, uids)
     assert accepted['accepted'] is True, accepted
-    close(editor, model=model_plan.DEFAULT_EDITOR_MODEL)
+    close(editor)
+    ran(run, 'editor')
     srv.write_review(claim('recorder')['agent_token'])
 
     document = json.loads((run.review / 'issues.json').read_text(encoding='utf-8'))
     rows = {row['slot']: row for row in document['reviewer_provenance']}
     assert rows['core-1']['assigned_model'] == first
     assert rows['core-2']['assigned_model'] == second, 'two reviewers, two models'
-    assert rows['core-2']['model'] == first, 'what it reported, kept as it is'
+    assert rows['core-2']['model'] == first, 'what was seen, kept as it is'
     assert rows['spec-stats']['assigned_model'] == model_plan.DEFAULT_SPECIALIST_MODEL
 
     protocol = json.loads((run.review / 'protocol.json').read_text(encoding='utf-8'))
@@ -1241,8 +1253,8 @@ def test_a_published_review_can_say_which_model_wrote_which_report(tmp_path):
     assert protocol['agents']['editor']['model'] == model_plan.DEFAULT_EDITOR_MODEL
     assert protocol['models']['editor'] == model_plan.DEFAULT_EDITOR_MODEL
 
-    # core-2 was assigned Opus and reported Sonnet, so this run is not the run
-    # it records: a different family in a slot is a problem and a reason not to
+    # core-2 was assigned Opus and ran Sonnet, so this run is not the run it
+    # records: another model in a slot is a problem and a reason not to
     # publish, named slot by slot. The folder is whole, so nothing else is.
     reading = read_run(run.review)
     assert reading['status'] == 'complete' and reading['publishable'] is False
@@ -1252,41 +1264,47 @@ def test_a_published_review_can_say_which_model_wrote_which_report(tmp_path):
     assert len(reasons) == 1
     assert reasons == [line for line in reading['problems'] if 'citation' not in line]
     assert 'core-2' in reasons[0] and second in reasons[0]
-    assert first in reasons[0] and 'different model family' in reasons[0]
+    assert first in reasons[0] and 'so this run did not run the models' in reasons[0]
 
 
-def test_a_slot_that_ran_another_version_of_its_own_family_is_not_a_problem(tmp_path):
-    """The family is the plan; the version is what the family resolved to.
-
-    A per-spawn override takes the family alias, so the version that answers it
-    is Claude Code's to choose and another one is not a substitution. Only a
-    different family means the run did not happen as it is recorded.
-    """
+def test_another_version_of_the_assigned_family_is_a_problem_and_not_publishable(tmp_path):
+    """A session is started with the full id, so another version is a substitution."""
     another = 'claude-sonnet-5-5'
     assert another != model_plan.ALIASES['sonnet'], 'a version the plan does not name'
-    run, uids = two_track_run(tmp_path, model=another, reviewer_models='sonnet')
+    run, uids = two_track_run(tmp_path, reviewer_models='sonnet')
+    # The slot answered twice, and only one attempt was the assigned model.
+    ran(run, 'core-1', another)
+    ran(run, 'core-1')
     editor, accepted = accept_editor(run, uids)
     assert accepted['accepted'] is True, accepted
-    close(editor, model='claude-fable-5-2')
+    close(editor)
+    ran(run, 'editor')
     srv.write_review(claim('recorder')['agent_token'])
 
     reading = read_run(run.review)
-    # The unresolved citation ledger is the only problem line this run has, and
-    # it is not a reason to withhold the review.
-    assert [line for line in reading['problems'] if 'citation' not in line] == []
-    assert reading['publishable'] is True, reading['not_publishable_reasons']
+    assert reading['publishable'] is False
+    assert [line for line in reading['problems'] if 'citation' not in line] \
+        == reading['not_publishable_reasons']
+    assert len(reading['not_publishable_reasons']) == 1
+    line = reading['not_publishable_reasons'][0]
+    assert line.startswith('core-1 ') and another in line and model_plan.ALIASES['sonnet'] in line
+    row = next(one for one in reading['agents'] if one['slot'] == 'core-1')
+    assert row['model'] == another, 'the clean attempt does not hide the other one'
+    assert line in (run.review / 'REVIEW.md').read_text(encoding='utf-8')
 
 
-def test_a_slot_that_reported_no_model_is_unverified_and_still_publishable(tmp_path):
+def test_a_slot_whose_session_named_no_model_is_unverified_and_still_publishable(tmp_path):
     """Nothing was seen to disagree with the plan, so the review stands.
 
     What cannot be said is that the slot ran what it was asked to run: the
-    session reported no model and the agent never said. `models_unverified`
-    names those slots so an application can show the plan as a plan, and it is
-    deliberately not a problem and not a reason to withhold the review.
+    session's output named no model, and what the agent says it is counts for
+    nothing. `models_unverified` names those slots so an application can show
+    the plan as a plan, and it is deliberately not a problem and not a reason
+    to withhold the review.
     """
     open_run(tmp_path, arm='single')
-    close(claim('core-1')['agent_token'], none_found=True)
+    close(claim('core-1')['agent_token'], none_found=True,
+          model=model_plan.DEFAULT_REVIEWER_MODELS[0])
     srv.write_review(claim('recorder')['agent_token'])
 
     reading = read_run(srv.current().review)
@@ -1299,11 +1317,12 @@ def test_a_slot_that_reported_no_model_is_unverified_and_still_publishable(tmp_p
     assert reading['publishable'] is True, reading['not_publishable_reasons']
 
 
-def test_a_slot_that_reported_its_model_is_not_unverified(tmp_path):
+def test_a_slot_whose_model_was_seen_is_not_unverified(tmp_path):
     run, uids = two_track_run(tmp_path)
     editor, accepted = accept_editor(run, uids)
     assert accepted['accepted'] is True, accepted
-    close(editor, model='claude-fable-5-2')
+    close(editor)
+    ran(run, 'editor')
     srv.write_review(claim('recorder')['agent_token'])
     reading = read_run(run.review)
     assert 'core-1' not in reading['identity']['models_unverified']
