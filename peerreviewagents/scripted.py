@@ -342,6 +342,20 @@ class ScriptedSlot:
         return [(row['arguments'], row['keywords']) for row in self.calls
                 if row['tool'] == tool]
 
+    # --- the editor's findings ---------------------------------------------
+
+    def all_findings(self):
+        """Every finding this slot may see, from every part of ``list_findings``.
+
+        The server takes no issue and no review from an editor that has not been
+        served every part, so an editor's script starts here.
+        """
+        first = self.call('list_findings')
+        rows = list(first['findings'])
+        for part in range(2, first['parts'] + 1):
+            rows.extend(self.call('list_findings', part=part)['findings'])
+        return rows
+
     # --- the reader's draft ------------------------------------------------
 
     def pieces(self, document=''):
@@ -500,12 +514,17 @@ def read_stage(slot):
     draft = slot.read_draft()
     for page in range(1, int(draft.get('page_count') or 0) + 1):
         slot.view_page(page)
-    left = slot.outstanding()
-    for row in left['pieces']:
-        if row['kind'] == 'figure':
-            slot.describe_figure(row['piece'], row['page'], FIGURE_DESCRIPTION)
-        else:
-            slot.confirm_piece(row['piece'], row['page'])
+    # A long draft's list of pieces is cut to what one answer holds, and the
+    # rest come into it as these are settled.
+    while True:
+        left = slot.outstanding()
+        for row in left['pieces']:
+            if row['kind'] == 'figure':
+                slot.describe_figure(row['piece'], row['page'], FIGURE_DESCRIPTION)
+            else:
+                slot.confirm_piece(row['piece'], row['page'])
+        if not (left.get('not_listed') or {}).get('pieces'):
+            break
     slot.seal(note=READER_NOTE)
 
 
@@ -532,7 +551,7 @@ def nothing_found(slot):
 def editor(slot):
     """The editor: one issue per finding, ruled on, then the pooled review."""
     slot.whole_paper()
-    uids = [row['finding_uid'] for row in slot.list_findings()['findings']]
+    uids = [row['finding_uid'] for row in slot.all_findings()]
     issues = [{'name': f'Issue {rank}', 'severity': 'major',
                'category': 'claims-and-conclusions', 'rank': rank,
                'statement': 'The manuscript asserts more than the passage behind it supports, '
@@ -553,21 +572,29 @@ def editor(slot):
 def checker(slot):
     """One fix-check lane: a verdict for every problem in its own queue."""
     slot.whole_paper()
-    for problem in slot.fix_queue()['problems']:
-        slot.submit_fix_check(problem['id'], 'cannot-tell',
-                              reason='The experiment this problem asks for is not in this draft.',
-                              note='Nothing in the new draft settles it either way.')
+    while True:
+        queue = slot.fix_queue()
+        for problem in queue['problems']:
+            slot.submit_fix_check(
+                problem['id'], 'cannot-tell',
+                reason='The experiment this problem asks for is not in this draft.',
+                note='Nothing in the new draft settles it either way.')
+        if not queue['waiting']:
+            break
 
 
 def code_checker(slot):
     """The code check: a verdict for every claim in the queue, then the close."""
-    queue = slot.method_claims()
-    for claim in queue['claims']:
-        looked = str(claim.get('assumed_method') or claim.get('title') or '')[:60]
-        slot.search_code(looked or 'def ')
-        slot.submit_code_check(claim['finding_uid'], 'not-shown',
-                               searches=[looked or 'def '],
-                               note='The snapshot does not hold the step this finding assumes.')
+    while True:
+        queue = slot.method_claims()
+        for claim in queue['claims']:
+            looked = str(claim.get('assumed_method') or claim.get('title') or '')[:60]
+            slot.search_code(looked or 'def ')
+            slot.submit_code_check(
+                claim['finding_uid'], 'not-shown', searches=[looked or 'def '],
+                note='The snapshot does not hold the step this finding assumes.')
+        if not queue['waiting']:
+            break
     slot.submit_report('What I looked for in the snapshot, and what it does not show.')
 
 
@@ -655,6 +682,12 @@ DEFAULT_SCRIPTS = {'reader': read_stage, 'core': reviewer, 'specialist': nothing
 # -- the seat the model sits in ---------------------------------------------
 
 
+def _queued(slot, tool):
+    """The whole of a queue served over several answers: what the fullest one said was in it."""
+    return max([int(row.get('count') or 0) + int(row.get('waiting') or 0)
+                for row in slot.answers(tool) if isinstance(row, dict)], default=0)
+
+
 def _answer_of(slot):
     """The stage's answer, read off what the script actually did.
 
@@ -704,8 +737,7 @@ def _answer_of(slot):
         verdicts = [(named.get('verdict') if 'verdict' in named
                      else (arguments[1] if len(arguments) > 1 else ''))
                     for arguments, named in slot.given('submit_code_check')]
-        queue = slot.last('method_claims') or {}
-        return {'closed': closed, 'claims': int(queue.get('count') or 0),
+        return {'closed': closed, 'claims': _queued(slot, 'method_claims'),
                 'confirmed': sum(1 for one in verdicts if one == 'confirmed'),
                 'contradicted': sum(1 for one in verdicts if one == 'contradicted'),
                 'not_shown': sum(1 for one in verdicts if one == 'not-shown'),
@@ -714,8 +746,7 @@ def _answer_of(slot):
         verdicts = [(named.get('verdict') if 'verdict' in named
                      else (arguments[1] if len(arguments) > 1 else ''))
                     for arguments, named in slot.given('submit_fix_check')]
-        queue = slot.last('fix_queue') or {}
-        return {'answered': len(verdicts), 'count': int(queue.get('count') or 0),
+        return {'answered': len(verdicts), 'count': _queued(slot, 'fix_queue'),
                 'fixed': sum(1 for one in verdicts if one == 'fixed'),
                 'not_fixed': sum(1 for one in verdicts if one == 'not-fixed'),
                 'cannot_tell': sum(1 for one in verdicts if one == 'cannot-tell'),

@@ -67,6 +67,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from . import paper_base, quotes
+from . import served as serving
 from .external_evidence import retrieve
 from .file_lock import exclusive_lock, shared_lock
 from .storage import digest, read, write
@@ -3785,8 +3786,12 @@ def _stale(row, seconds):
     return (datetime.datetime.now(datetime.timezone.utc) - when).total_seconds() >= seconds
 
 
-def batch(ledger, slot, size=10, stale_seconds=900):
+def batch(ledger, slot, size=10, stale_seconds=900, room=serving.ROOM):
     """Stage 3: hand one worker a batch of use rows with their source text.
+
+    At most *size* rows, and fewer when their source text would not fit in the
+    *room* one answer has. A row that did not fit is not claimed, so it is in
+    the next batch rather than held by a worker that never saw it.
 
     The claim is recorded on the row, so two workers cannot be handed the same
     citation, and a worker that dies does not take its batch with it: after
@@ -3809,14 +3814,13 @@ def batch(ledger, slot, size=10, stale_seconds=900):
     open_rows.sort(key=lambda row: (str(row.get('document')), _ordinal(row.get('line')),
                                     _ordinal(row.get('sentence_index')), row['row_id']))
     size = max(1, min(int(size or 10), 25))
-    out = []
+    out, used = [], 0
     for row in open_rows[:size]:
         reference = references.get(row['reference_id']) or {}
         printed = reference.get('printed') or {}
         resolution = reference.get('resolution') or {}
         window = source_window(reference, row.get('sentence'))
-        ledger.append({**row, 'claimed_by': slot, 'claimed_at': now()})
-        out.append({
+        handed = {
             'row_id': row['row_id'],
             'document': row.get('document'),
             'line': row.get('line'),
@@ -3837,7 +3841,12 @@ def batch(ledger, slot, size=10, stale_seconds=900):
             # has the text itself and the sentence saying how it was chosen,
             # and two numbers it cannot use are two numbers it may try to.
             **{name: value for name, value in window.items() if name != 'passages'},
-        })
+        }
+        used += serving.in_list(handed)
+        if out and used > room:
+            break
+        ledger.append({**row, 'claimed_by': slot, 'claimed_at': now()})
+        out.append(handed)
     return out
 
 
@@ -4135,7 +4144,7 @@ def use_problem(row):
     return ''
 
 
-def supported_rows(ledger, limit=60):
+def supported_rows(ledger):
     """The uses a worker read as supported: the rows nobody has re-checked.
 
     The problem list is where the specialist works, which leaves the clean
@@ -4147,7 +4156,7 @@ def supported_rows(ledger, limit=60):
     rows, _ = ledger.load()
     out = [use_view(row) for row in sorted(rows.values(), key=lambda one: str(one.get('row_id')))
            if row.get('kind') == 'use' and row.get('verdict') == 'supports']
-    return {'uses': out[:limit], 'omitted': max(0, len(out) - limit),
+    return {'uses': out,
             'untrusted_text': UNTRUSTED_NOTE,
             # "citation worker", not the model family it usually runs: the
             # worker model is an option, and a run that set it to something
@@ -4157,7 +4166,7 @@ def supported_rows(ledger, limit=60):
                             'in your report how many of them you checked.')}
 
 
-def problem_rows(ledger, limit=60):
+def problem_rows(ledger):
     """Stage 4: every row the citations specialist has to re-check itself.
 
     Not a sample. The specialist's job changes shape here: instead of picking a
@@ -4177,16 +4186,10 @@ def problem_rows(ledger, limit=60):
             reason = use_problem(row)
             if reason:
                 uses.append({**use_view(row), 'problem': reason})
-    kept_references, kept_uses = references[:limit], uses[:limit]
-    return {
-        'references': kept_references,
-        'uses': kept_uses,
-        'omitted': (len(references) - len(kept_references)) + (len(uses) - len(kept_uses)),
-        'untrusted_text': UNTRUSTED_NOTE,
-    }
+    return {'references': references, 'uses': uses, 'untrusted_text': UNTRUSTED_NOTE}
 
 
-def unverified_rows(ledger, limit=60):
+def unverified_rows(ledger):
     """The use rows nobody could judge: 'cannot tell', or never judged at all.
 
     These are not findings and they are not clean either. They are the part of
@@ -4199,8 +4202,7 @@ def unverified_rows(ledger, limit=60):
            for row in sorted(rows.values(), key=lambda one: str(one.get('row_id')))
            if row.get('kind') == 'use' and row.get('reference_id')
            and row.get('verdict') in (None, '', NO_SOURCE_VERDICT)]
-    return {'uses': out[:limit], 'omitted': max(0, len(out) - limit),
-            'untrusted_text': UNTRUSTED_NOTE}
+    return {'uses': out, 'untrusted_text': UNTRUSTED_NOTE}
 
 
 def row_detail(ledger, row_id):

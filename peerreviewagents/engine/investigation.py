@@ -7,7 +7,7 @@ from pathlib import Path
 from .annotations import verify_workspace
 from .calculator import calculate
 from .storage import digest, read
-from . import pages, paper_base, paper_view
+from . import pages, paper_base, paper_view, served
 
 #: Tools that do not spend the allowance. Reading the manuscript is not an
 #: investigative step a reviewer should be rationing: a budget that counts it
@@ -112,7 +112,9 @@ class Investigation:
             query=args['query']
             if not query or len(query)>200:raise ValueError('Use a short literal query')
             matches,more=paper_view.search(self.base,query)
-            result={'matches':matches}
+            fits=served.fitting(matches)
+            more=more or len(fits)<len(matches)
+            result={'matches':fits}
             if more:
                 result['search_guidance']=('More lines than this match. The phrase is in the '
                                            'manuscript; read the paper for the rest.')

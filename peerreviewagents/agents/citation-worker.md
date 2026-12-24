@@ -12,7 +12,9 @@ fetched. You are not a reviewer: you file no findings, you never see the
 manuscript, and nothing you write appears in the review under your name.
 
 Call `claim_agent` with the slot the prompt gives you, then
-`claim_citation_batch` with `size=10`.
+`claim_citation_batch` with `size=10`. A batch may hold fewer rows than you
+asked for: it stops where the source texts would no longer reach you whole, and
+the next call brings the rest.
 
 ## What one row is
 

@@ -47,6 +47,7 @@ from ..engine import (
     paper_base,
     paper_view,
     quotes,
+    served,
 )
 from ..engine import coverage as area_coverage
 from ..engine import reader as engine_reader
@@ -613,6 +614,12 @@ class Agent:
     # from has been looked at. Like `served`, it belongs to the holder: a
     # reissued claim code starts a reader that has seen nothing.
     pages_seen: set = field(default_factory=set)
+    # What `list_findings` has served this holder, as digests of the rows. The
+    # editor's submissions are refused while a finding is missing from here, for
+    # the reason a finding is refused over `served`. It is kept by content so
+    # that a finding resubmitted under an editor is read again and nothing else
+    # is.
+    findings_served: set = field(default_factory=set)
     receipts: dict = field(default_factory=dict)
     report: dict = None
     editor_package: dict = None
@@ -2079,6 +2086,24 @@ class Run:
                               'lines': [int(start), int(end)], 'pieces': 1})
         return found[:limit]
 
+    def sections(self):
+        """:meth:`index` for an answer: the rows that fit, and how many did not.
+
+        No agent needs the rest to do its work. The headings are in the paper,
+        and the paper is what it reads.
+        """
+        if self.base is None:
+            return {'sections': []}
+        found = self.index(limit=None)
+        kept = served.fitting(found, 16000)
+        return {'sections': kept, **({'sections_not_listed': len(found) - len(kept)}
+                                     if len(kept) < len(found) else {})}
+
+    def code_shown(self):
+        """The code record for an answer: the opened paths that fit, with the count beside them."""
+        record = self.code.record()
+        return {**record, 'files_opened': served.fitting(record['files_opened'], 6000)}
+
     def documents(self):
         """Every document a slot may read, with its length and how it is served."""
         return [{'document': name, 'lines': self.base.line_count(name),
@@ -2551,7 +2576,7 @@ def summary_of(run):
         'draft': (None if sealed else {
             'pages': int(run.draft.get('page_count') or 0),
             'pieces': sum(len(pieces) for pieces in run.draft.get('documents', {}).values()),
-            'to_account_for': engine_reader.outstanding(run.draft),
+            'to_account_for': engine_reader.left_to_do(run.draft),
             'documents': list(run.draft.get('documents') or {}),
         }),
         'slots': list(run.required) + ['recorder'],
@@ -2593,7 +2618,7 @@ def summary_of(run):
         # workflow can tell the code lane what it is reading and a caller can
         # see that the lane exists. `files_in_snapshot` is the denominator the
         # review reports its opened files against.
-        'code': (run.code.record() if run.code is not None else {'reviewed': False}),
+        'code': (run.code_shown() if run.code is not None else {'reviewed': False}),
         # What the server will serve one worker. The workflow states the
         # judging reach of this run from it, and a number stated from the
         # server's own allowance cannot drift away from the allowance.
@@ -2602,7 +2627,7 @@ def summary_of(run):
         # The model each slot is to run, as the full id its session is started
         # with.
         'models': [{'slot': slot, 'model': model} for slot, model in run.models.items()],
-        'sections': run.index() if sealed else [],
+        **run.sections(),
         'documents': run.documents() if sealed else [],
         'literature_cutoff': run.cutoff,
         'finding_schema_version': FINDING_SCHEMA_VERSION,
@@ -2647,7 +2672,7 @@ def claim_agent(slot: str, claim_code: str = '') -> dict:
         'paper_id': run.paper_id,
         'title': (run.base.title if run.base is not None else run.draft.get('title')),
         'statistics': (run.base.manifest.get('statistics') if run.base is not None else None),
-        'sections': run.index() if run.base is not None else [],
+        **run.sections(),
         'documents': run.documents() if run.base is not None else [],
         'domain_guidance': guidance,
         'finding_schema_version': FINDING_SCHEMA_VERSION,
@@ -2668,7 +2693,7 @@ def claim_agent(slot: str, claim_code: str = '') -> dict:
         answer['draft'] = {
             'pages': int(run.draft.get('page_count') or 0),
             'documents': list(run.draft.get('documents') or {}),
-            'to_account_for': left,
+            'to_account_for': engine_reader.left_to_do(run.draft),
         }
         answer['read_first'] = (
             'Call read_draft now. Then view every page of the PDF and, for every equation, table '
@@ -2724,7 +2749,7 @@ def claim_agent(slot: str, claim_code: str = '') -> dict:
         # manuscript: it has no paper tools, files no findings, and the two
         # general instructions above are about a lane that does both.
         queue, over_cap = run.method_queue()
-        answer['code'] = run.code.record()
+        answer['code'] = run.code_shown()
         answer['code_check'] = {'count': len(queue), 'cap': MAX_CODE_CHECKS,
                                 'over_cap': over_cap,
                                 'verdicts': list(CODE_CHECK_VERDICTS)}
@@ -2760,9 +2785,10 @@ def claim_agent(slot: str, claim_code: str = '') -> dict:
     # What a retry inherits. The working set belongs to the slot, not to the
     # attempt, so an editor claiming after a failed attempt is told what it is
     # already holding instead of starting the pooling again from nothing.
-    answer['issues_held'] = [{'name': issue['name'], 'rank': issue.get('rank'),
-                              'members': len(issue.get('member_uids') or ())}
-                             for issue in agent.issues.values()]
+    answer['issues_held'] = served.fitting(
+        [{'name': issue['name'], 'rank': issue.get('rank'),
+          'members': len(issue.get('member_uids') or ())}
+         for issue in agent.issues.values()], 8000)
     batch_limit = answer['issue_model']['batch_limit']
     answer['issues_next'] = (
         ('You are holding ' + str(len(agent.issues)) + ' issue(s) from an earlier attempt, '
@@ -2811,7 +2837,7 @@ def seal_as_converted(recorder_key: str, reason: str = '') -> dict:
     return {'sealed': True, 'ai_read': manifest.get('ai_read'),
             'paper_id': run.base.paper_id, 'title': run.base.title,
             'statistics': run.base.manifest.get('statistics'),
-            'documents': run.documents(), 'sections': run.index(),
+            'documents': run.documents(), **run.sections(),
             'pieces_per_source': manifest.get('pieces_per_source'),
             'citations': run.citation_counts(),
             'citation_ledger': run.citation_fill,
@@ -2991,7 +3017,7 @@ def view_supplement(agent_token: str, id: str, page: int = 1) -> dict:
 # finding, or to ignore one, is a sentence somebody wrote in a file.
 
 
-def list_code(agent_token: str, path: str = '', pattern: str = '') -> dict:
+def list_code(agent_token: str, path: str = '', pattern: str = '', part: int = 1) -> dict:
     """The files in the code snapshot, the data it can fetch, and what was left out.
 
     ``path`` narrows to a folder of the snapshot and ``pattern`` is a glob such
@@ -3002,8 +3028,11 @@ def list_code(agent_token: str, path: str = '', pattern: str = '') -> dict:
     ``data`` lists every data file the code ships, with its size and whether it
     can be read as text. Those are not copied up front; ``read_code`` on one
     fetches it, and from then on it is a file of the snapshot like any other.
+
+    A long listing comes in ``parts``: read the others with ``part``, or narrow
+    it with ``path`` or ``pattern``.
     """
-    return _call(agent_token, 'list_code', {'path': path, 'pattern': pattern})
+    return _call(agent_token, 'list_code', {'path': path, 'pattern': pattern, 'part': part})
 
 
 def read_code(agent_token: str, path: str, part: int = 1) -> dict:
@@ -3250,7 +3279,7 @@ def seal_manuscript(agent_token: str, note: str = '') -> dict:
                + ', and nothing has been added off them: that text is in this manuscript nowhere '
                  'else. View each one and add what it prints with add_piece. '
                if left['lost_pages'] else '')
-            + 'Finish those and seal again.', outstanding=left)
+            + 'Finish those and seal again.', outstanding=engine_reader.left_to_do(run.draft))
     note = ' '.join(str(note or '').split())
     if note and len(note) < 20:
         return rejection('A note that short says nothing a reviewer can use. Either say what '
@@ -3277,7 +3306,7 @@ def seal_manuscript(agent_token: str, note: str = '') -> dict:
     # them here, in one place, rather than asking twice.
     return {'sealed': True, 'paper_id': run.base.paper_id, 'title': run.base.title,
             'statistics': run.base.manifest.get('statistics'),
-            'documents': run.documents(), 'sections': run.index(),
+            'documents': run.documents(), **run.sections(),
             'ai_read': manifest.get('ai_read'),
             'pieces_per_source': manifest.get('pieces_per_source'),
             'known_gaps': manifest.get('known_gaps'),
@@ -3351,6 +3380,20 @@ def _unread_refusal(run, agent, stored):
           'every line, and submit again. The rule is the same for every reviewer, every '
           'specialist and the editor: the whole manuscript is read before anything is '
           'submitted.', unread_parts=unread)
+
+
+def _length_refusal(what, row, stored, fix):
+    """The refusal for a row too long to be served whole to whoever reads it, or ``None``.
+
+    Refused here, where the author can still shorten it. Nothing downstream
+    splits or shortens what an agent wrote.
+    """
+    size = served.in_list(row)
+    if size <= served.ROW_CHARACTERS:
+        return None
+    return rejection(what + ' is ' + str(size) + ' characters long, and the reader it goes to '
+                     'can be handed ' + str(served.ROW_CHARACTERS) + ' at once. ' + stored + '. '
+                     + fix)
 
 
 def _line_argument(name, value, limit):
@@ -3545,6 +3588,11 @@ def submit_finding(agent_token: str, title: str, quote: str, comment: str,
            # `line_finding`, which keeps what it is handed, and the code check
            # reads it from there.
            'assumed_method': ' '.join(str(assumed_method or '').split())}
+    long = _length_refusal('This finding', {**raw, 'corroborating': corroborating,
+                                            'code_evidence': code_evidence}, 'Nothing was stored',
+                           'Say it in fewer words, or file it as two findings.')
+    if long is not None:
+        return long
     found = quotes.anchor(run.base, quote, line or None, end_line or None, document)
     if 'placement' in found:
         cited = issue_model.lines_of({**raw, 'line': found['placement']['line'],
@@ -3672,6 +3720,14 @@ def submit_report(agent_token: str, summary=None, limitations=None,
                           'nothing was stored. Fix these rows and call submit_report again with '
                           'all six:\n- ' + '\n- '.join(wrong), problems=wrong)
         covered = {'coverage': areas}
+    long = _length_refusal(
+        'This report', {'summary': summary, 'limitations': limitations,
+                        'investigation_summary': investigation_summary,
+                        'discarded_hypotheses': discarded_hypotheses},
+        'Your stage is not closed', 'Say it in fewer words: your findings are already stored '
+                                    'and do not need repeating here.')
+    if long is not None:
+        return refuse(long['request_rejected'])
     agent.report = {'slot': agent.slot, 'role': agent.role, 'track': agent.track,
                     'attempt': agent.attempt, 'summary': summary,
                     'limitations': list(limitations or []),
@@ -3752,64 +3808,210 @@ def _audit_markdown(agent, findings):
     return '\n'.join(lines)
 
 
-def list_findings(agent_token: str, track: str = '', include_comment: bool = True) -> dict:
-    """List the findings you are allowed to see. A reviewer sees only its own."""
+def _without_empty(row):
+    """*row* less the fields that say nothing: empty ones, and the usual place.
+
+    A document is named only when it is not the manuscript, and ``end_line``
+    only when it is not the line itself.
+    """
+    out = {key: value for key, value in row.items()
+           if value not in (None, '', [], {}) and value is not False}
+    if out.get('document') == paper_base.MAIN_DOCUMENT:
+        del out['document']
+    if 'line' in out and out.get('end_line') == out['line']:
+        del out['end_line']
+    return out
+
+
+def _finding_row(finding):
+    """One finding as it is served: everything it says, and nothing said twice."""
+    fields = ('finding_uid', 'slot', 'title', 'severity', 'kind', 'basis', 'escalate',
+              'document', 'line', 'end_line', 'section', 'quote', 'comment', 'evidence_lines',
+              'counterevidence', 'calculate_receipt')
+    row = {key: finding.get(key) for key in fields}
+    if finding.get('basis') == 'judgement' and finding.get('calculate_receipt'):
+        # Every other basis is explained by the evidence served beside it. This
+        # one is not: there is a receipt, and it did not count.
+        row['basis_reason'] = finding.get('basis_reason')
+    if finding.get('corroborating'):
+        row['corroborating'] = _without_empty(finding['corroborating'])
+    if finding.get('code_evidence'):
+        row['code_evidence'] = _without_empty(finding['code_evidence'])
+    return _without_empty(row)
+
+
+def _finding_parts(run, agent):
+    """Everything ``list_findings`` serves this caller: parts of ``(list name, row)``.
+
+    One sequence, cut into parts that each fit in a tool result: the findings,
+    then what the code check contradicted, then the stage reports, then the
+    ledger. Rows are packed whole, so a finding is never split between parts.
+    The order depends on nothing but the run, so part 2 is the same part 2 each
+    time it is asked for while the ledger stands still.
+    """
+    whole = agent.role in ('editor', 'recorder')
+    # The editor is handed the findings an issue may be raised from, which is
+    # the pool less whatever the code check contradicted: a finding the code
+    # disproved is not something to group, rank or ask for a change over, and
+    # `submit_issues` refuses it by name. It is listed separately so the editor
+    # can see what was taken out and why rather than wondering where a finding
+    # went.
+    pool = run.for_issues() if agent.role == 'editor' else run.pooled()
+    findings = [f for f in pool if whole or f['slot'] in agent.sees]
+    if whole:
+        # Randomised once per run, so no reviewer or track is systematically read first.
+        findings = sorted(findings, key=lambda f: digest(run.salt + f['finding_uid']))
+    entries = [('findings', _finding_row(one)) for one in findings]
+    if agent.role == 'editor':
+        entries += [('contradicted_by_code', _without_empty(
+            {'finding_uid': row['finding_uid'], 'title': row['title'],
+             'severity': row['severity'], 'slot': row['finding_slot'],
+             'code': row['code_evidence'], 'note': row['note']}))
+            for row in run.code_checks if row['verdict'] == 'contradicted']
+    # Without the coverage record: it is a reviewer's account of its own
+    # reading, shown to people beside the review, and an editor ranking findings
+    # has nothing to do with it. Without the editor's own report too, which
+    # would change the last part under an editor that had already read it.
+    entries += [('reports', _without_empty({key: value for key, value in one.report.items()
+                                            if key != 'coverage'}))
+                for one in run.agents.values()
+                if one.report and (whole or one.slot in agent.sees)
+                and not (agent.role == 'editor' and one.slot == agent.slot)]
+    entries.append(('ledger', {key: value for key, value in run.visible_ledger(agent).items()
+                               # The editor's own calls, which only grow and
+                               # which `run_status` reports.
+                               if key != 'editor_trace'}))
+    packed, start = [], 0
+    for rows in served.parts([row for _, row in entries]):
+        packed.append(entries[start:start + len(rows)])
+        start += len(rows)
+    return packed
+
+
+def _served_key(kind, row):
+    """What one served row is remembered as: its own content."""
+    return digest(kind + '\n' + json.dumps(row, sort_keys=True, default=str))
+
+
+def _unread_finding_parts(run, agent):
+    """The parts of ``list_findings`` holding anything this editor was never served.
+
+    What was served is remembered by content and not by part number. A finding
+    that arrived or changed after the editor read part 2 is then unread wherever
+    it now falls, and one that only moved from part 2 to part 3 is not.
+    """
+    return [number for number, entries in enumerate(_finding_parts(run, agent), 1)
+            if any(kind != 'ledger' and _served_key(kind, row) not in agent.findings_served
+                   for kind, row in entries)]
+
+
+def _unread_findings_refusal(run, agent, stored):
+    """The refusal for an editor that has not been served every finding, or ``None``.
+
+    The harness truncates a tool result that is too long and the editor behind
+    it ruled on findings it had never read: one real run put 29 of 31 core
+    findings unread into a single major issue and finished as complete. Every
+    part is short enough to arrive whole, so what is left to check is that the
+    editor asked for all of them.
+    """
+    unread = _unread_finding_parts(run, agent)
+    if not unread:
+        return None
+    total = len(_finding_parts(run, agent))
+    return rejection(
+        'Nothing was ' + stored + ': you have not been served every finding. list_findings '
+        'comes in ' + str(total) + ' part' + ('' if total == 1 else 's')
+        + ' and you have not read part ' + ', '.join(str(part) for part in unread)
+        + '. Call list_findings with part=N for each — it costs nothing from your tool '
+          'allowance — read every finding with its comment, and submit again. Parts you have '
+          'already read do not need reading again.', unread_finding_parts=unread)
+
+
+def _part_refusal(part, total, tool):
+    """The refusal for a part number that is not one of the parts, or ``None``."""
+    if type(part) is int and 1 <= part <= total:
+        return None
+    return rejection('part is a whole number from 1 to ' + str(total) + ': ' + tool + ' has '
+                     + str(total) + ' part' + ('' if total == 1 else 's') + ' now, and you '
+                     'asked for ' + repr(part)[:40] + '.', parts=total)
+
+
+def _next_part(part, total, tool):
+    """What to call after this part, in words."""
+    if part < total:
+        return ('Part ' + str(part) + ' of ' + str(total) + '. Read the next one: ' + tool
+                + ' with part=' + str(part + 1) + '.')
+    return 'Part ' + str(part) + ' of ' + str(total) + ', the last one.'
+
+
+def list_findings(agent_token: str, part: int = 1) -> dict:
+    """The findings you are allowed to see, each with its comment, in numbered parts.
+
+    Every part is short enough to reach you whole. ``parts`` says how many there
+    are and ``next`` what to call for the following one; ``count`` is the number
+    of findings over all parts. The findings come first, then what the code
+    check contradicted, then the stage reports and the ledger, which are in the
+    last parts. The order is the same however often you ask.
+
+    Only what a finding carries is listed: no ``document`` means ``paper.md``,
+    no ``end_line`` means the one line, and an evidence field that is not there
+    was empty. A reviewer sees only its own findings. The editor's submissions
+    are refused until it has been served every part.
+    """
     run = current()
     try:
         agent = run.agent_for(agent_token)
     except ValueError as exc:
         return rejection(str(exc))
-    # The editor is handed the findings an issue may be raised from, which is
-    # the pool less whatever the code check contradicted: a finding the code
-    # disproved is not something to group, rank or ask for a change over, and
-    # `submit_issues` refuses it by name. It is listed separately below so the
-    # editor can see what was taken out and why rather than wondering where a
-    # finding went.
-    pool = run.for_issues() if agent.role == 'editor' else run.pooled()
-    rows = [f for f in pool if f['slot'] in agent.sees or agent.role in ('editor', 'recorder')]
-    if track:
-        rows = [f for f in rows if f['track'] == track]
-    if agent.role in ('editor', 'recorder'):
-        # Randomised once per run, so no reviewer or track is systematically read first.
-        rows = sorted(rows, key=lambda f: digest(run.salt + f['finding_uid']))
-    fields = ('finding_uid', 'id', 'track', 'slot', 'title', 'severity', 'kind', 'basis',
-              'basis_reason', 'escalate', 'document', 'line', 'end_line', 'section', 'quote',
-              'evidence_lines', 'counterevidence', 'corroborating', 'calculate_receipt',
-              'code_evidence')
-    out = []
-    for finding in rows:
-        row = {key: finding.get(key) for key in fields}
-        if include_comment:
-            row['comment'] = finding.get('comment')
-        out.append(row)
-    answer = {'count': len(out), 'findings': out, 'order': 'randomised per run',
-              # Without the coverage record: it is a reviewer's account of its
-              # own reading, shown to people beside the review, and an editor
-              # ranking findings has nothing to do with it.
-              'reports': [{key: value for key, value in a.report.items() if key != 'coverage'}
-                          for a in run.agents.values() if a.report
-                          and (a.slot in agent.sees or agent.role in ('editor', 'recorder'))],
-              'ledger': run.visible_ledger(agent)}
-    if agent.role == 'editor':
-        # The working set as the server holds it, so an editor that lost track
-        # after a refused batch can read what landed instead of guessing.
-        answer['issues'] = [{'name': issue['name'], 'severity': issue['severity'],
-                             'category': issue['category'], 'rank': issue['rank'],
-                             'members': issue['member_uids']}
-                            for issue in agent.issues.values()]
-        answer['contradicted_by_code'] = [
-            {'finding_uid': row['finding_uid'], 'title': row['title'],
-             'severity': row['severity'], 'slot': row['finding_slot'],
-             'code': row['code_evidence'], 'note': row['note']}
-            for row in run.code_checks if row['verdict'] == 'contradicted']
-        if answer['contradicted_by_code']:
-            answer['contradicted_reason'] = (
-                'The ' + CHECK_TRACK + ' lane read the code behind each of these findings and '
-                'found it does not do what the finding says it does. They are not in the list '
-                'above, they are not yours to group or rule on, and they are on record in the '
-                "review's own section with the code that contradicted them.")
-        answer.update(_issue_state(run, agent))
+    packed = _finding_parts(run, agent)
+    refused = _part_refusal(part, len(packed), 'list_findings')
+    if refused is not None:
+        return refused
+    entries = packed[part - 1]
+    answer = {'part': part, 'parts': len(packed),
+              'count': sum(kind == 'findings' for rows in packed for kind, _ in rows),
+              'findings': [row for kind, row in entries if kind == 'findings']}
+    for name in ('contradicted_by_code', 'reports'):
+        rows = [row for kind, row in entries if kind == name]
+        if rows:
+            answer[name] = rows
+    if 'contradicted_by_code' in answer:
+        answer['contradicted_reason'] = (
+            'The ' + CHECK_TRACK + ' lane read the code behind each of these findings and '
+            'found it does not do what the finding says it does. They are not in `findings`, '
+            'they are not yours to group or rule on, and they are on record in the '
+            "review's own section with the code that contradicted them.")
+    answer.update({kind: row for kind, row in entries if kind == 'ledger'})
+    answer['next'] = _next_part(part, len(packed), 'list_findings')
+    agent.findings_served |= {_served_key(kind, row) for kind, row in entries}
     return answer
+
+
+def list_issues(agent_token: str, part: int = 1) -> dict:
+    """Editor only: the issues you are holding, and what you still owe.
+
+    Read it when you have lost track, after a refused batch for instance. It
+    costs nothing, it does not ask you to read a finding again, and it is served
+    in numbered parts like ``list_findings`` when the issues are many.
+    """
+    run = current()
+    try:
+        agent = run.agent_for(agent_token)
+    except ValueError as exc:
+        return rejection(str(exc))
+    if agent.role != 'editor':
+        return rejection('Only the editor holds issues.')
+    state = _issue_state(run, agent)
+    packed = served.parts(
+        [{'name': issue['name'], 'severity': issue['severity'], 'category': issue['category'],
+          'rank': issue['rank'], 'members': issue['member_uids']}
+         for issue in agent.issues.values()],
+        served.ROOM - served.in_list(state, 0))
+    refused = _part_refusal(part, len(packed), 'list_issues')
+    if refused is not None:
+        return refused
+    return {'part': part, 'parts': len(packed), 'issues': packed[part - 1], **state,
+            'next': _next_part(part, len(packed), 'list_issues')}
 
 
 def _check_agent(token):
@@ -3863,7 +4065,6 @@ def method_claims(agent_token: str) -> dict:
              'title': one.get('title'),
              'severity': one.get('severity'),
              'slot': one.get('slot'),
-             'track': one.get('track'),
              'basis': one.get('basis'),
              'document': one.get('document'),
              'line': one.get('line'),
@@ -3877,9 +4078,15 @@ def method_claims(agent_token: str) -> dict:
                             if one.get('basis') == 'computed'
                             else 'its reviewer marked the method it assumed')}
             for one in queue]
+    # Whole claims, as many as reach the reader in one answer. The rest are
+    # still queued: an answered claim leaves the queue, so the next call brings
+    # them.
+    claims = served.fitting(rows, served.ROOM - 2000)
+    waiting = len(rows) - len(claims)
     return {
-        'count': len(rows),
-        'claims': rows,
+        'count': len(claims),
+        'claims': claims,
+        'waiting': waiting,
         'cap': MAX_CODE_CHECKS,
         'over_cap': over_cap,
         'verdicts': list(CODE_CHECK_VERDICTS),
@@ -3890,7 +4097,9 @@ def method_claims(agent_token: str) -> dict:
                  'exactly as read_code served it; not-shown needs the searches you ran. A '
                  'contradicted finding is kept out of the issues and kept on record with your '
                  'quote, so quote the lines that actually decide it. Answer every claim in the '
-                 'list, then close with submit_report.'
+                 'list, then '
+                 + ('call method_claims again for the ' + str(waiting) + ' still waiting, which '
+                    'did not fit in this answer.' if waiting else 'close with submit_report.')
                  + (' ' + str(over_cap) + ' further finding(s) qualified and are past the cap of '
                     + str(MAX_CODE_CHECKS) + ': they are not yours to check and are left exactly '
                     'as their reviewers filed them.' if over_cap else '')),
@@ -3970,6 +4179,11 @@ def submit_code_check(agent_token: str, finding_uid: str, verdict: str, code_pat
         return rejection('Say in a sentence or two what the code does, against what the finding '
                          'assumed. On a contradicted finding this note is the whole record the '
                          'author gets. Nothing was stored.')
+    long = _length_refusal('This verdict', {'title': finding.get('title'), 'code': evidence,
+                                            'searches': looked, 'note': note},
+                           'Nothing was stored', 'Quote fewer lines or write a shorter note.')
+    if long is not None:
+        return long
     row = run.store_code_check(agent, finding, verdict, evidence=evidence, searches=looked,
                                note=note)
     run.write_progress()
@@ -4029,10 +4243,15 @@ def fix_queue(agent_token: str) -> dict:
     if refused:
         return refused
     run = current()
-    rows, over_cap = run.fix_batch(agent.slot)
+    batch, over_cap = run.fix_batch(agent.slot)
+    # Whole problems, as many as reach the reader in one answer, as in
+    # `method_claims`: an answered problem leaves the queue and makes room.
+    rows = served.fitting(batch, served.ROOM - 2000)
+    waiting = len(batch) - len(rows)
     return {
         'count': len(rows),
         'problems': rows,
+        'waiting': waiting,
         'batch': FIX_BATCH,
         'cap': MAX_FIX_CHECKS,
         'over_cap': over_cap,
@@ -4046,6 +4265,8 @@ def fix_queue(agent_token: str) -> dict:
                  'ran and the server will confirm the old words are gone. cannot-tell carries '
                  'the reason the draft does not settle it. Answer every problem in this list; '
                  'the problems are split between the checkers and these are yours.'
+                 + (' ' + str(waiting) + ' more of yours did not fit in this answer: call '
+                    'fix_queue again when you have answered these.' if waiting else '')
                  + (' ' + str(over_cap) + ' further problem(s) are past the cap of '
                     + str(MAX_FIX_CHECKS) + ': they are nobody\'s to check in this run and the '
                     'written check counts them as not checked.' if over_cap else '')),
@@ -4618,7 +4839,8 @@ def submit_issues(agent_token: str, issues=None, retire=None) -> dict:
         refusal = 'Only the editor groups findings into issues.'
         _record_editor_call(run, agent, 'submit_issues', False, refusal)
         return rejection(refusal)
-    unread = _unread_refusal(run, agent, 'stored')
+    unread = (_unread_refusal(run, agent, 'stored')
+              or _unread_findings_refusal(run, agent, 'stored'))
     if unread is not None:
         _record_editor_call(run, agent, 'submit_issues', False, unread['request_rejected'])
         return unread
@@ -4702,7 +4924,7 @@ def submit_issues(agent_token: str, issues=None, retire=None) -> dict:
                             batch_size=len(batch))
         return rejection('None of this call was stored, the retirements included. Fix these and '
                          'send it again; the issues you submitted before are still held.',
-                         problems=problems, **state)
+                         problems=served.some(problems), **state)
     # Atomic: the retirements and the batch land together, which is what makes
     # a merge one call rather than a window in which a finding belongs to no
     # issue or to two. The reopening is part of that landing and not of the
@@ -4832,6 +5054,11 @@ def submit_editor(agent_token: str, summary=None, significance=None,
         refusal = 'Only the editor submits the pooled review.'
         _record_editor_call(run, agent, 'submit_editor', False, refusal)
         return rejection(refusal)
+    unread = (_unread_refusal(run, agent, 'accepted')
+              or _unread_findings_refusal(run, agent, 'accepted'))
+    if unread is not None:
+        _record_editor_call(run, agent, 'submit_editor', False, unread['request_rejected'])
+        return unread
     _count_submit_call(run, agent)
     # The same two guards `submit_issues` has, and for the same reason. Without
     # them a completed review was rewritable: the editor's own token, called
@@ -4913,7 +5140,7 @@ def submit_editor(agent_token: str, summary=None, significance=None,
                             'the pooled review was not accepted', problems=problems)
         return rejection('The pooled review was not accepted. Fix these and submit again; the '
                          'issues you have submitted are still held.',
-                         problems=problems, escalated=escalated, **state)
+                         problems=served.some(problems), escalated=escalated[:200], **state)
     rows = _finalize_issues(run, agent)
     package = {
         'summary': summary,
@@ -5159,7 +5386,7 @@ async def resolve_citations(recorder_key: str, limit: int = 15) -> dict:
 
 
 def citation_rows(agent_token: str, kind: str = 'problems', row_id: str = '',
-                  limit: int = 40) -> dict:
+                  part: int = 1) -> dict:
     """Citations specialist only: read the ledger instead of sampling citations.
 
     ``kind`` is one of:
@@ -5175,6 +5402,10 @@ def citation_rows(agent_token: str, kind: str = 'problems', row_id: str = '',
       everything through looks exactly like a paper that cites well.
     * ``row`` — one row in full with its source text, for re-checking a verdict
       yourself before it becomes a finding.
+
+    ``problems``, ``unverified`` and ``supported`` come in ``parts``, each short
+    enough to reach you whole: ``count`` is the rows over all of them, and
+    ``next`` says how to read the following one.
 
     A worker's verdict is not a finding. Confirm the row here, cite the line,
     and file it like any other finding. The sentences, reference details and
@@ -5205,25 +5436,34 @@ def citation_rows(agent_token: str, kind: str = 'problems', row_id: str = '',
         if detail is None:
             return rejection('There is no ledger row with the id ' + str(row_id) + '.', **left)
         return {'kind': kind, **detail, **left}
-    limit = max(1, min(int(limit or 40), 200))
     if kind == 'problems':
-        found = citation_ledger.problem_rows(run.citations, limit=limit)
+        found = citation_ledger.problem_rows(run.citations)
     elif kind == 'unverified':
-        found = citation_ledger.unverified_rows(run.citations, limit=limit)
+        found = citation_ledger.unverified_rows(run.citations)
     elif kind == 'supported':
-        found = citation_ledger.supported_rows(run.citations, limit=limit)
+        found = citation_ledger.supported_rows(run.citations)
     else:
         return rejection('Read the ledger by counts, problems, unverified, supported or row.',
                          **left)
-    return {'kind': kind, **found, 'counts': totals,
-            'summary': citation_ledger.summary_line(totals), **left}
+    rows = [(name, row) for name in ('references', 'uses') for row in found.get(name) or ()]
+    packed = served.parts(rows, served.ROOM - 4000)
+    refused = _part_refusal(part, len(packed), 'citation_rows')
+    if refused:
+        return {**refused, **left}
+    found.update({name: [row for kept, row in packed[part - 1] if kept == name]
+                  for name in ('references', 'uses') if name in found})
+    return {'kind': kind, 'part': part, 'parts': len(packed), 'count': len(rows), **found,
+            'counts': totals, 'summary': citation_ledger.summary_line(totals),
+            'next': _next_part(part, len(packed), 'citation_rows'), **left}
 
 
 def claim_citation_batch(agent_token: str, size: int = CITATION_BATCH) -> dict:
     """Citation worker only: take the next batch of in-text uses to judge.
 
     Each row is one citing sentence and the stored source text for the work it
-    cites. Nobody else is given the rows you claim.
+    cites. Nobody else is given the rows you claim. You may be handed fewer rows
+    than you ask for: a batch stops where its source text would no longer reach
+    you whole, and the rows left out are not claimed.
     """
     agent, refused = _ledger_call(agent_token, 'claim_citation_batch')
     if refused:
@@ -5234,7 +5474,8 @@ def claim_citation_batch(agent_token: str, size: int = CITATION_BATCH) -> dict:
         return rejection(f'Claim 1 to {MAX_CITATION_BATCH} citation uses at a time.', **left)
     try:
         rows = citation_ledger.batch(run.citations, agent.slot, size=size,
-                                     stale_seconds=CITATION_CLAIM_SECONDS)
+                                     stale_seconds=CITATION_CLAIM_SECONDS,
+                                     room=served.ROOM - 2000)
     except (OSError, ValueError) as exc:
         return rejection('The citation ledger could not be read: ' + str(exc), **left)
     totals = citation_ledger.counts(run.citations)
@@ -5700,7 +5941,7 @@ TOOLS = (ingest, claim_agent, reissue_claim_code, read_paper, search, calculate,
          lookup_source, inspect_results, record_comparison, validate_synthesis, submit_finding,
          method_claims, submit_code_check,
          fix_queue, submit_fix_check, write_fix_check,
-         submit_report, list_findings, submit_issues, submit_editor, resolve_citations,
+         submit_report, list_findings, list_issues, submit_issues, submit_editor, resolve_citations,
          citation_rows,
          claim_citation_batch, submit_citation_verdict, mark_blocked, run_status, write_review)
 

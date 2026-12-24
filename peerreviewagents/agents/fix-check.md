@@ -39,7 +39,9 @@ caption are in the text, but what the panel shows is on the page.
 
 ## The queue
 
-`fix_queue` hands you your problems. Each one carries:
+`fix_queue` hands you your problems, as many as reach you whole in one answer.
+Where `waiting` is above zero, answer the ones you have and call it again for
+the rest. Each one carries:
 
 - **`statement`** — the problem, as the review wrote it.
 - **`severity`** — how the review ranked it. It does not change your answer: a

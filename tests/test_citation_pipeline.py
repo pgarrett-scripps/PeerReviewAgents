@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 import anyio
 import mcp.types as mcp_types
 import pytest
-from manuscripts import COVERAGE
+from manuscripts import COVERAGE, read_findings
 from mcp.shared.exceptions import McpError
 from mcp.shared.memory import create_connected_server_and_client_session
 
@@ -232,6 +232,7 @@ def read_whole_paper(token):
     if 'read_paper' in run.agent_for(token).allowed:
         for part in range(1, srv.paper_view.served(run.base) + 1):
             assert isinstance(srv.read_paper(token, part=part), str)
+    read_findings(token)
     return token
 
 
@@ -1581,6 +1582,7 @@ def test_no_registered_tool_writes_in_a_complete_folder(tmp_path):
         'submit_report': lambda: srv.submit_report(reviewer, 'A second report.',
                                                    coverage=COVERAGE),
         'list_findings': lambda: srv.list_findings(editor),
+        'list_issues': lambda: srv.list_issues(editor),
         'submit_issues': lambda: srv.submit_issues(
             editor, retire=['The reference list does not hold up']),
         'submit_editor': lambda: srv.submit_editor(
@@ -1631,10 +1633,10 @@ def test_no_registered_tool_writes_in_a_complete_folder(tmp_path):
     }
     # A tool nobody listed here is a tool nobody checked.
     assert set(calls) == {tool.__name__ for tool in srv.TOOLS}
-    # The two that answer rather than refuse, and write nothing either way: one
-    # reports how the run stands, which is how a lost answer is recovered, and
-    # the other reads the pool the editor already ruled on.
-    reads = {'run_status', 'list_findings'}
+    # The three that answer rather than refuse, and write nothing either way:
+    # one reports how the run stands, which is how a lost answer is recovered,
+    # and the others read the pool the editor ruled on and the issues it made.
+    reads = {'run_status', 'list_findings', 'list_issues'}
     # And the one tool that refuses every caller in every state of every run:
     # it belongs to the standalone engine, and there is nothing about this run
     # for its refusal to say.

@@ -84,6 +84,10 @@ wrong often. Things seen on real papers:
 - One converter table held **Table 3, Table 3's caption, all of Table 4 and
   Table 4's caption**, as one piece.
 
+On a long paper `outstanding` names only the start of each list, and
+`not_listed` counts the rest. They come into view as you settle the ones above
+them.
+
 So as you work through a page, read the listing against the page and ask what
 each piece really is — not whether `account` names it. A paragraph of
 run-together numbers is a table. A short paragraph ending in `(7)` is an

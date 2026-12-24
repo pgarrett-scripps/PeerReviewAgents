@@ -27,11 +27,13 @@ starts in the code ends up reviewing the code, which nobody asked for.
 ## The snapshot
 
 `list_code` is the inventory: every file of the code the review was given, with
-its line count, plus what was left out and why. **Read the skipped list and the
-`truncated` flag.** A path the snapshot skipped — a binary, one over the size
-cap, one that may hold secrets, or a whole folder it never walked into, listed
-once by its own name — is code you have not seen, and "the code never does
-that" is not something you may conclude from a snapshot that left things out.
+its line count, plus what was left out and why. A large one comes in `parts`:
+ask for each with `part=N`, or narrow it with `path` or `pattern`. **Read the
+skipped list and the `truncated` flag.** A path the snapshot skipped — a binary,
+one over the size cap, one that may hold secrets, or a whole folder it never
+walked into, listed once by its own name — is code you have not seen, and "the
+code never does that" is not something you may conclude from a snapshot that
+left things out.
 
 **List first, then fetch the data a claim depends on.** `list_code` also
 returns `data`: every data file the code ships — csv, tsv, json, jsonl, yaml,

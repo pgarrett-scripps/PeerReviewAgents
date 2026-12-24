@@ -39,6 +39,23 @@ COVERAGE = [{'area': area, 'status': 'unresolved', 'reason': 'This test read not
             for area in ('claims', 'comparators', 'measurement', 'interventions',
                          'replication', 'consistency')]
 
+
+def read_findings(token):
+    """Every part of ``list_findings`` for an editor, as its own agent reads them.
+
+    The server takes no issue and no review from an editor it has not served
+    every part to. Any other slot reads nothing here and gets no rows, so a
+    helper that claims whichever slot it is given can call this for all of them.
+    """
+    if srv.current().agent_for(token).role != 'editor':
+        return []
+    answer = srv.list_findings(token)
+    rows = list(answer['findings'])
+    for part in range(2, answer['parts'] + 1):
+        rows.extend(srv.list_findings(token, part=part)['findings'])
+    return rows
+
+
 #: The content streams :func:`pdf_with_rotations` writes its pages from: one
 #: upright page of prose and one page of a table, each four lines of text.
 PAGES = [

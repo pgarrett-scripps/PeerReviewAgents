@@ -17,7 +17,7 @@ import json
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
-from manuscripts import COVERAGE, seal_converted
+from manuscripts import COVERAGE, read_findings, seal_converted
 
 from peerreviewagents import agents as agent_pack
 from peerreviewagents import issues as issue_model
@@ -63,6 +63,7 @@ def read_whole_paper(token):
     if 'read_paper' in run.agent_for(token).allowed:
         for part in range(1, srv.paper_view.served(run.base) + 1):
             assert isinstance(srv.read_paper(token, part=part), str)
+    read_findings(token)
     return token
 
 
@@ -176,7 +177,7 @@ def test_an_editor_that_has_not_read_the_paper_stores_no_issues(tmp_path):
     refused = srv.submit_issues(editor, [issue('The first reading', 1, [uids[0]])])
     assert 'you have not been served the whole manuscript' in refused['request_rejected']
     assert refused['unread_parts'] == [1]
-    assert srv.list_findings(editor)['findings_without_issue'] == 2, 'nothing was stored'
+    assert srv.list_issues(editor)['findings_without_issue'] == 2, 'nothing was stored'
     rows = [json.loads(line) for line
             in (run.review / 'editor-log.jsonl').read_text(encoding='utf-8').splitlines()]
     assert rows[-1]['tool'] == 'submit_issues' and rows[-1]['accepted'] is False
@@ -258,7 +259,7 @@ def test_a_name_in_the_batch_and_in_retire_at_once_is_refused(tmp_path):
 
     assert 'request_rejected' in refused
     assert any('retire' in problem for problem in refused['problems']), refused
-    assert srv.list_findings(editor)['issues'], 'the issue it held is still held'
+    assert srv.list_issues(editor)['issues'], 'the issue it held is still held'
 
 
 def test_retiring_a_name_nothing_holds_is_refused_and_says_what_is_held(tmp_path):
@@ -273,7 +274,7 @@ def test_retiring_a_name_nothing_holds_is_refused_and_says_what_is_held(tmp_path
 
     text = refusal_text(refused)
     assert 'A name from nowhere' in text and 'The first reading' in text, text
-    assert srv.list_findings(editor)['issues'], 'nothing was stored and nothing was lost'
+    assert srv.list_issues(editor)['issues'], 'nothing was stored and nothing was lost'
 
 
 def test_resending_an_issue_by_name_frees_the_members_it_no_longer_claims(tmp_path):
@@ -324,7 +325,7 @@ def test_a_re_claimed_editor_keeps_the_issues_the_attempt_before_submitted(tmp_p
     assert [held['name'] for held in second['issues_held']] == ['The first reading']
     assert 'holding 1 issue' in second['issues_next']
     editor = second['agent_token']
-    assert srv.list_findings(editor)['findings_without_issue'] == 1
+    assert srv.list_issues(editor)['findings_without_issue'] == 1
     srv.submit_issues(editor, [issue('The second reading', 2, [uids[1]])])
     assert close_the_review(editor)['accepted'] is True
 
@@ -477,7 +478,7 @@ def test_malformed_input_is_refused_with_a_reason_and_logged(tmp_path):
     ]
     for refused, said in cases:
         assert said in refusal_text(refused), refused
-    assert not srv.list_findings(editor)['issues'], 'none of that was stored'
+    assert not srv.list_issues(editor)['issues'], 'none of that was stored'
 
     srv.submit_issues(editor, [issue('The right shape', 1, uids)])
     bad_ruling = close_the_review(editor, escalation_rulings=['abc'])
@@ -675,7 +676,7 @@ def test_a_rebuttal_quote_outside_the_case_it_answers_is_refused(tmp_path):
         'severity': 'minor',
         'rebuttal_quote': 'The authors address this in a sentence nobody wrote.'}])
     assert 'rebuttal_quote' in refusal_text(minor), minor
-    assert not srv.list_findings(editor)['issues'], 'neither was stored'
+    assert not srv.list_issues(editor)['issues'], 'neither was stored'
 
     srv.submit_issues(editor, [issue('The one reading', 1, uids)])
     assert close_the_review(editor)['accepted'] is True
@@ -724,7 +725,7 @@ def test_a_wrong_type_through_the_tool_layer_is_refused_by_the_server_and_logged
         answer = through_the_tool_layer(server, tool, arguments)
         assert said in refusal_text(answer), (tool, answer)
 
-    assert not srv.list_findings(editor)['issues'], 'none of that was stored'
+    assert not srv.list_issues(editor)['issues'], 'none of that was stored'
     assert run.agents['editor'].report is None, 'and the stage is not closed'
     rows = [json.loads(line) for line in
             (run.review / 'editor-log.jsonl').read_text(encoding='utf-8').splitlines() if line]
