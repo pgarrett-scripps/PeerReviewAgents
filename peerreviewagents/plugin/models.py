@@ -7,11 +7,11 @@ place that decides which:
 
 * **Core reviewers** take their model from an ordered list and reviewer *i*
   uses ``list[(i - 1) % len(list)]``. The default list is
-  ``claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5``, so one reviewer is
+  ``claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5``, so one reviewer is
   Sonnet, two are Sonnet and Opus, three add Haiku, and a fourth starts the
   list again. ``revision-1`` is ``core-1`` revising its own findings, so it
   takes ``core-1``'s model and never a different one.
-* **Specialists** are one model, ``claude-sonnet-5-5``.
+* **Specialists** are one model, ``claude-sonnet-5-6``.
 * **The editor** is ``claude-fable-5-2``.
 * **The recorder** has no model and is not in here at all: it is a slot in the
   plan, but its work happens in the command's own process, so there is nothing
@@ -60,8 +60,8 @@ from pathlib import Path
 
 #: The family aliases Claude Code accepts, and the model each one means here.
 ALIASES = {
-    'sonnet': 'claude-sonnet-5-5',
-    'opus': 'claude-opus-5-5',
+    'sonnet': 'claude-sonnet-5-6',
+    'opus': 'claude-opus-5-6',
     'haiku': 'claude-haiku-5-5',
     'fable': 'claude-fable-5-2',
 }
@@ -70,8 +70,8 @@ FAMILY = {full: alias for alias, full in ALIASES.items()}
 #: Every model this plugin knows how to ask for by its full name.
 KNOWN = tuple(sorted(ALIASES.values()))
 
-DEFAULT_REVIEWER_MODELS = ('claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5')
-DEFAULT_SPECIALIST_MODEL = 'claude-sonnet-5-5'
+DEFAULT_REVIEWER_MODELS = ('claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5')
+DEFAULT_SPECIALIST_MODEL = 'claude-sonnet-5-6'
 #: The reader that transcribes the manuscript against its own page images
 #: before any reviewer sees it. Sonnet because the whole job is reading
 #: pictures of pages: every equation and table is checked against the image it
@@ -79,7 +79,7 @@ DEFAULT_SPECIALIST_MODEL = 'claude-sonnet-5-5'
 #: images poorly would produce a base that is wrong in a way nothing downstream
 #: can detect. It is one pass over one paper, so it is also the one place where
 #: paying for the better reader is cheapest.
-DEFAULT_READER_MODEL = 'claude-sonnet-5-5'
+DEFAULT_READER_MODEL = 'claude-sonnet-5-6'
 DEFAULT_EDITOR_MODEL = 'claude-fable-5-2'
 #: There is no recorder model. The recorder's work — ``ingest``, the reports,
 #: the ledger it writes at the end — is done in the command's own process, with

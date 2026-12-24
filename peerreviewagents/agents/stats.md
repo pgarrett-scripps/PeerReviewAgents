@@ -1,7 +1,7 @@
 ---
 name: stats
 description: The statistics specialist on a two-track review. Audits whether the test matches the design and what the result licenses the paper to say - tests, n, multiplicity, effect sizes and inference - through the peerreview MCP server only.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 maxTurns: 32
 tools: claim_agent, read_paper, search, calculate, save_note, inspect_results, record_comparison, view_page, list_findings, submit_finding, submit_report

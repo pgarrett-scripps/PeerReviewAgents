@@ -2346,7 +2346,7 @@ def ingest(pdf: str, out: str, reviewers: int = 3, arm: str = DEFAULT_ARM,
 
     ``reviewer_models`` is the ordered list the core reviewers take their model
     from — reviewer *i* runs ``list[(i - 1) % len(list)]``, so the default
-    ``claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5`` makes three
+    ``claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5`` makes three
     reviewers three different models. ``specialist_model`` and ``editor_model``
     are one model each, so every slot that runs a model is settable the same
     way. The recorder is not among them: it runs no session, so it has no

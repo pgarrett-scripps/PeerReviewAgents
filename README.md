@@ -121,7 +121,7 @@ the review's options:
 | --- | --- | --- |
 | `--reviewers` | `3` | Core reviewers, 1 to 8. They never see each other's findings |
 | `--reviewer-models` | `sonnet,opus,haiku` | Ordered; reviewer *i* takes the *i*-th, wrapping round |
-| `--specialist-model` | `claude-sonnet-5-5` | Every specialist |
+| `--specialist-model` | `claude-sonnet-5-6` | Every specialist |
 | `--editor-model` | `claude-fable-5-2` | The editor in chief |
 | `--arm` | `full-two-track` | Which agents run and in what order; see [`docs/study-arms.md`](docs/study-arms.md) |
 | `--track` | all six | Repeatable; limits the specialist tracks (used by `draft-check`) |

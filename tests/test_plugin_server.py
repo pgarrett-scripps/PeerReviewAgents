@@ -16,6 +16,7 @@ from manuscripts import seal_converted
 
 from peerreviewagents import issues as issue_model
 from peerreviewagents import names
+from peerreviewagents.plugin import models as model_plan
 from peerreviewagents.plugin import server as srv
 from peerreviewagents.runs import read_run
 
@@ -1220,23 +1221,25 @@ def test_a_published_review_can_say_which_model_wrote_which_report(tmp_path):
     be legible from the folder — and a model the harness substituted has to be
     visible as a disagreement rather than written over the plan.
     """
-    run, uids = two_track_run(tmp_path)  # every agent self-reports Sonnet
+    first, second = model_plan.DEFAULT_REVIEWER_MODELS[:2]
+    # Every agent self-reports the first reviewer's model.
+    run, uids = two_track_run(tmp_path, model=first)
     editor, accepted = accept_editor(run, uids)
     assert accepted['accepted'] is True, accepted
-    close(editor, model='claude-fable-5-2')
+    close(editor, model=model_plan.DEFAULT_EDITOR_MODEL)
     srv.write_review(claim('recorder')['agent_token'])
 
     document = json.loads((run.review / 'issues.json').read_text(encoding='utf-8'))
     rows = {row['slot']: row for row in document['reviewer_provenance']}
-    assert rows['core-1']['assigned_model'] == 'claude-sonnet-5-5'
-    assert rows['core-2']['assigned_model'] == 'claude-opus-5-5', 'two reviewers, two models'
-    assert rows['core-2']['model'] == 'claude-sonnet-5-5', 'what it reported, kept as it is'
-    assert rows['spec-stats']['assigned_model'] == 'claude-sonnet-5-5'
+    assert rows['core-1']['assigned_model'] == first
+    assert rows['core-2']['assigned_model'] == second, 'two reviewers, two models'
+    assert rows['core-2']['model'] == first, 'what it reported, kept as it is'
+    assert rows['spec-stats']['assigned_model'] == model_plan.DEFAULT_SPECIALIST_MODEL
 
     protocol = json.loads((run.review / 'protocol.json').read_text(encoding='utf-8'))
-    assert protocol['agents']['core-2']['assigned_model'] == 'claude-opus-5-5'
-    assert protocol['agents']['editor']['model'] == 'claude-fable-5-2'
-    assert protocol['models']['editor'] == 'claude-fable-5-2'
+    assert protocol['agents']['core-2']['assigned_model'] == second
+    assert protocol['agents']['editor']['model'] == model_plan.DEFAULT_EDITOR_MODEL
+    assert protocol['models']['editor'] == model_plan.DEFAULT_EDITOR_MODEL
 
     # core-2 was assigned Opus and reported Sonnet, so this run is not the run
     # it records: a different family in a slot is a problem and a reason not to
@@ -1248,19 +1251,20 @@ def test_a_published_review_can_say_which_model_wrote_which_report(tmp_path):
     # problem line and deliberately not a reason: see `citation_ledger.problems`.
     assert len(reasons) == 1
     assert reasons == [line for line in reading['problems'] if 'citation' not in line]
-    assert 'core-2' in reasons[0] and 'claude-opus-5-5' in reasons[0]
-    assert 'claude-sonnet-5-5' in reasons[0] and 'different model family' in reasons[0]
+    assert 'core-2' in reasons[0] and second in reasons[0]
+    assert first in reasons[0] and 'different model family' in reasons[0]
 
 
 def test_a_slot_that_ran_another_version_of_its_own_family_is_not_a_problem(tmp_path):
     """The family is the plan; the version is what the family resolved to.
 
     A per-spawn override takes the family alias, so the version that answers it
-    is Claude Code's to choose and a newer one is not a substitution. Only a
+    is Claude Code's to choose and another one is not a substitution. Only a
     different family means the run did not happen as it is recorded.
     """
-    run, uids = two_track_run(tmp_path, model='claude-sonnet-5-6',
-                              reviewer_models='sonnet')
+    another = 'claude-sonnet-5-5'
+    assert another != model_plan.ALIASES['sonnet'], 'a version the plan does not name'
+    run, uids = two_track_run(tmp_path, model=another, reviewer_models='sonnet')
     editor, accepted = accept_editor(run, uids)
     assert accepted['accepted'] is True, accepted
     close(editor, model='claude-fable-5-2')
@@ -1287,7 +1291,8 @@ def test_a_slot_that_reported_no_model_is_unverified_and_still_publishable(tmp_p
 
     reading = read_run(srv.current().review)
     assert 'core-1' in reading['identity']['models_unverified']
-    assert reading['identity']['models']['core-1'] == 'claude-sonnet-5-5', 'the plan is recorded'
+    assert reading['identity']['models']['core-1'] == model_plan.DEFAULT_REVIEWER_MODELS[0], \
+        'the plan is recorded'
     assert [row['model'] for row in reading['agents'] if row['slot'] == 'core-1'] == [None], \
         'never the assignment repeated back'
     assert reading['problems'] == []

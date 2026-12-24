@@ -553,7 +553,8 @@ def test_no_address_and_no_claude_are_both_outcomes_rather_than_tracebacks(tmp_p
     assert 'not installed or not on this PATH' in outcome.detail
     assert runner.unavailable({}) == [claude_code.MISSING_CLAUDE], \
         'a missing harness refuses every model there is'
-    assert runner.unavailable({'reader': 'claude-sonnet-5-5'}) == [claude_code.MISSING_CLAUDE]
+    known = claude_code.model_plan.DEFAULT_READER_MODEL
+    assert runner.unavailable({'reader': known}) == [claude_code.MISSING_CLAUDE]
     assert runner.describe() == 'claude-code (version unknown)'
 
 
@@ -562,7 +563,8 @@ def test_a_model_no_login_can_run_is_named_before_anything_is_started(tmp_path, 
     monkeypatch.setattr(claude_code.model_plan, 'allowlist', lambda **kwargs: None)
     runner = ClaudeCodeRunner()
     assert runner.unavailable({}) == []
-    assert runner.unavailable({'core-1': 'claude-sonnet-5-5'}) == []
+    known = claude_code.model_plan.DEFAULT_REVIEWER_MODELS[0]
+    assert runner.unavailable({'core-1': known}) == []
     refused = runner.unavailable({'core-1': 'claude-nonesuch-9'})
     assert refused and 'claude-nonesuch-9' in refused[0]
 

@@ -1,7 +1,7 @@
 ---
 name: reader
 description: Reads the manuscript's page images and repairs the converted text before any reviewer sees it. Rewrites equations and tables the converter mangled, writes a description of every figure, adds a piece the converter dropped, and seals the manuscript. Transcribes and describes; judges nothing and files no findings.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 maxTurns: 220
 tools: claim_agent, read_draft, view_page, replace_equation, replace_table, describe_figure, add_piece, reread_piece, withdraw_piece, merge_equations, confirm_piece, seal_manuscript

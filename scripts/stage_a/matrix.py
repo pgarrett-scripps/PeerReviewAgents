@@ -100,7 +100,7 @@ def unusable(specs) -> list:
 def models_slug(reviewer_models: str) -> str:
     """A short, file-safe form of a ``--reviewer-models`` value, for a job id.
 
-    ``sonnet`` stays ``sonnet``; ``claude-sonnet-5-5,claude-opus-5-5`` becomes
+    ``sonnet`` stays ``sonnet``; ``claude-sonnet-5-6,claude-opus-5-6`` becomes
     ``sonnet-opus``. The family word is enough to tell two arms apart in a
     folder name, and the exact models the run asked for are on every row of
     ``results.jsonl`` and in ``matrix-state.json``.

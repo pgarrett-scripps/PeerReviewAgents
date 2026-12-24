@@ -1,7 +1,7 @@
 ---
 name: core-reviewer
 description: Reviews one manuscript end to end through the peerreview MCP server only. No file, shell, edit or web tools, so it cannot read another reviewer's notes, the run's own files or a benchmark answer key.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 maxTurns: 45
 tools: claim_agent, read_paper, search, calculate, save_note, inspect_results, record_comparison, view_page, view_supplement, check_citation, search_literature, resolve_identifier, lookup_source, list_findings, submit_finding, submit_report

@@ -106,6 +106,13 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   field that compares with a 0.9 run — and there is no equivalent for the run
   total: compare runs from before this release against each other, or add up
   `tokens_peak_context` yourself.
+- **The default Sonnet and Opus are 5.6.** `sonnet` means `claude-sonnet-5-6`
+  and `opus` means `claude-opus-5-6`: for the core reviewers, the specialists,
+  the reader and the agent files. The citation workers stay on
+  `claude-haiku-5-5` and the editor on `claude-fable-5-2`. The 5.5 ids of
+  Sonnet and Opus are gone with no alias kept: asking for one by its full name
+  is refused as a model this version does not know, and a folder whose run was
+  planned on them is refused rather than resumed on the new ones.
 
 ### Added
 
@@ -448,7 +455,7 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   matches nothing are exactly where a second implementation goes wrong.
 - **One model reads the paper's pages before any reviewer reads its text.** A
   Read stage sits between the import and the review, one slot (`reader`,
-  `--reader-model`, default `claude-sonnet-5-5`), and the import no longer
+  `--reader-model`, default `claude-sonnet-5-6`), and the import no longer
   writes the manuscript: it writes a draft, `draft.json`, which has no line
   numbers and which no reviewer, specialist, citation worker or editor can
   claim a slot against. The reader works through the draft against the page

@@ -39,6 +39,7 @@ from peerreviewagents.engine import citation_ledger as cl
 from peerreviewagents.engine import paper_base, paper_text
 from peerreviewagents.engine.ingest import import_paper
 from peerreviewagents.engine.run_report import report_blocks
+from peerreviewagents.plugin import models as model_plan
 from peerreviewagents.plugin import server as srv
 from peerreviewagents.runs import read_run
 
@@ -1077,7 +1078,7 @@ def test_a_worker_claims_its_own_batch_and_says_what_model_it_ran(tmp_path):
     # The plan and the observation, as two facts and never as one.
     protocol = json.loads((run.review / 'protocol.json').read_text(encoding='utf-8'))
     row = protocol['agents']['cite-1']
-    assert row['assigned_model'] == 'claude-haiku-5-5'
+    assert row['assigned_model'] == model_plan.DEFAULT_CITATION_WORKER_MODEL
     assert row['model'] == 'claude-haiku-5-5'
     assert row['role'] == 'citation-worker'
 
@@ -1361,11 +1362,12 @@ def test_a_worker_that_ran_another_model_family_is_reported_and_the_review_stand
     assert all('cite-1' not in reason for reason in reading['not_publishable_reasons'])
     named = [line for line in reading['problems'] if line.startswith('cite-1 ')]
     assert len(named) == 1, reading['problems']
-    assert 'claude-haiku-5-5' in named[0] and 'claude-sonnet-5-5' in named[0]
+    assert model_plan.DEFAULT_CITATION_WORKER_MODEL in named[0]
+    assert 'claude-sonnet-5-5' in named[0]
     assert 'different model family' in named[0]
     # Both facts on the row, and neither shown as the other.
     row = next(one for one in reading['agents'] if one['slot'] == 'cite-1')
-    assert row['assigned_model'] == 'claude-haiku-5-5'
+    assert row['assigned_model'] == model_plan.DEFAULT_CITATION_WORKER_MODEL
     assert row['model'] == 'claude-sonnet-5-5'
 
 
