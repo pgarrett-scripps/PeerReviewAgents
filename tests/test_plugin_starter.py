@@ -499,17 +499,18 @@ def test_the_runner_owns_the_question_and_a_missing_runner_is_not_a_refusal():
                 return [self.nothing_runs] if self.nothing_runs else []
             return list(self.refused)
 
-    picky = Asked(refused=['claude-opus-5-5 is not on this login'])
+    known = starter.model_plan.ALIASES['opus']
+    picky = Asked(refused=[f'{known} is not on this login'])
     with pytest.raises(ValueError) as refused:
-        starter.refuse_models(picky, {'core-1': 'claude-opus-5-5'})
-    assert 'claude-opus-5-5' in str(refused.value)
-    assert picky.asked == [{}, {'core-1': 'claude-opus-5-5'}], \
+        starter.refuse_models(picky, {'core-1': known})
+    assert known in str(refused.value)
+    assert picky.asked == [{}, {'core-1': known}], \
         'asked with no models first, because that question is not about the plan'
     assert starter.runner_missing(picky) == ''
 
     missing = Asked(nothing_runs=claude_code.MISSING_CLAUDE,
-                    refused=['claude-opus-5-5 cannot be run'])
-    assert starter.refuse_models(missing, {'core-1': 'claude-opus-5-5'}) is None
+                    refused=[f'{known} cannot be run'])
+    assert starter.refuse_models(missing, {'core-1': known}) is None
     assert missing.asked == [{}], 'a runner that runs nothing is not asked about the plan'
     assert starter.runner_missing(missing) == claude_code.MISSING_CLAUDE
 
@@ -522,7 +523,7 @@ def test_the_runner_owns_the_question_and_a_missing_runner_is_not_a_refusal():
     assert missing.asked == before, 'and the runner is never asked about a name it cannot know'
 
     healthy = Asked()
-    assert starter.refuse_models(healthy, {'core-1': 'claude-opus-5-5'}) is None
+    assert starter.refuse_models(healthy, {'core-1': known}) is None
     assert starter.runner_missing(healthy) == ''
 
 
@@ -539,16 +540,17 @@ def test_the_models_asked_for_are_recorded_even_when_no_session_started(tmp_path
     starter.VERSIONS.clear()
     out = tmp_path / 'run'
     summary = starter.review(str(FIXTURE), str(out), reviewers=2)
-    assert summary['models_requested']['core-2'] == 'claude-opus-5-5'
+    second = starter.model_plan.DEFAULT_REVIEWER_MODELS[1]
+    assert summary['models_requested']['core-2'] == second
     # The recorder is a slot in the plan and holds the run key, but no session
     # is started for it: a model asked for here is a model nothing would run,
     # and a login that cannot run it would be refused the whole review over it.
     assert 'recorder' not in summary['models_requested'], 'the slot that runs no model'
     protocol = json.loads((out / 'review' / 'protocol.json').read_text(encoding='utf-8'))
     assert 'recorder' not in protocol['models'], 'nor in what the run recorded'
-    assert protocol['models']['core-2'] == 'claude-opus-5-5'
-    assert protocol['models']['editor'] == 'claude-fable-5-2'
-    assert 'claude-opus-5-5' in protocol['model']
+    assert protocol['models']['core-2'] == second
+    assert protocol['models']['editor'] == starter.model_plan.DEFAULT_EDITOR_MODEL
+    assert second in protocol['model']
     assert protocol['reviewer_models'] == list(starter.model_plan.DEFAULT_REVIEWER_MODELS), \
         'the ordered list, not only the per-slot mapping it was drawn from'
     assert summary['models'] == [], 'nothing ran, so no model reported running'

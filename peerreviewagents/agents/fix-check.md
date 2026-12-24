@@ -1,7 +1,7 @@
 ---
 name: fix-check
 description: Reads a new draft against problems a previous review raised and answers each one fixed, not-fixed or cannot-tell, with a quotation of the new draft behind it - through the peerreview MCP server only. Runs in a fix check, never in a review, and files no findings of its own.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 maxTurns: 64
 tools: claim_agent, read_paper, search, view_page, fix_queue, submit_fix_check

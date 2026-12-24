@@ -65,10 +65,10 @@ peerreview review manuscript.pdf run-output --reviewers 3 \
 ```
 
 Those three are the defaults — `--reviewer-models sonnet,opus,haiku`,
-`--specialist-model claude-sonnet-5-5`, `--editor-model claude-fable-5-2`. The
+`--specialist-model claude-sonnet-5-6`, `--editor-model claude-fable-5-2`. The
 recorder slot has no model of its own: its work is done in the command's own
 process. Each flag takes one of the four models this
-version knows — `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5` and
+version knows — `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5` and
 `claude-fable-5-2` — by alias or by id, and anything else is refused by name as
 a model this version does not know rather than as one your login may not run.
 `revision-1` always runs on `core-1`'s model because it is `core-1` revising
@@ -185,7 +185,7 @@ deletion the engine performs cannot have that failure, which is why the reader
 names spans instead of writing text.
 
 The stage is one slot, `reader`, planned with every other: `--reader-model`
-(default `claude-sonnet-5-5`, because the job is reading pictures),
+(default `claude-sonnet-5-6`, because the job is reading pictures),
 `PEERREVIEW_READER_MODEL`, or `reader_model` on `ingest`. Its tool allowance is
 not a constant — it is `10 + pages + 2 × pieces`, capped — since a four-page
 letter and a forty-page paper with sixty figures are not the same job.
@@ -244,7 +244,7 @@ that claims after the manuscript was sealed around it.
 `manifest['ai_read']` is the record of the stage:
 
 ```json
-"ai_read": {"read": true, "reader_model": "claude-sonnet-5-5",
+"ai_read": {"read": true, "reader_model": "claude-sonnet-5-6",
             "reader_slot": "reader", "attempt": 1,
             "pages_viewed": 12, "pages": 12,
             "actions": {"repaired": 6, "confirmed": 5, "merged": 1,
@@ -1777,7 +1777,7 @@ or `ai-reconstructed`, name the model that wrote it:
 
 ```python
 manifest = write_manuscript(folder, pieces, title='Replay during quiet rest',
-                            ai_model='claude-sonnet-5-5')
+                            ai_model='claude-sonnet-5-6')
 ```
 
 Without it the write is refused by the piece's index and kind. The reviewer is
@@ -1788,12 +1788,12 @@ authorship, not a read:
 
 ```json
 "ai_read": {"read": false,
-            "reason": "written from an application's own source, which needs no reading: no stage here read the pages. 3 of its 184 pieces were written by claude-sonnet-5-5, which the caller named, and carry source \"ai\" or \"ai-reconstructed\"",
-            "ai_model": "claude-sonnet-5-5", "ai_pieces": 3, "lost_pages": []}
+            "reason": "written from an application's own source, which needs no reading: no stage here read the pages. 3 of its 184 pieces were written by claude-sonnet-5-6, which the caller named, and carry source \"ai\" or \"ai-reconstructed\"",
+            "ai_model": "claude-sonnet-5-6", "ai_pieces": 3, "lost_pages": []}
 ```
 
 `read` stays `false` because no page image was opened here, and the served
-marker on those lines says `[written by claude-sonnet-5-5]` rather than
+marker on those lines says `[written by claude-sonnet-5-6]` rather than
 claiming a page was read. An `ai-reconstructed` piece must also carry the
 `original` it replaced — that source means a model rewrote text the document
 printed, and the map row is where the reading it replaced is kept, so without

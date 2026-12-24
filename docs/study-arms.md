@@ -52,7 +52,7 @@ peerreview review manuscript.pdf arms/mixed --reviewers 3
 `--reviewer-models`, `--specialist-model`, `--editor-model`,
 `--reader-model` and `--citation-worker-model` take one of the four models
 this version knows —
-`claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5`,
+`claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5`,
 `claude-fable-5-2` — by alias or by id, each run records what it was given in
 `protocol.json`
 (`models`, `reviewer_models`, and `assigned_model` per slot), and a folder that

@@ -1,7 +1,7 @@
 ---
 name: code-check
 description: Checks the findings that rest on how something was computed against the snapshot of the code behind the paper - confirmed, contradicted, or the code does not show it - through the peerreview MCP server only. Runs after the reviewers and before synthesis, and only when the review was given code.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 maxTurns: 64
 tools: claim_agent, method_claims, list_code, read_code, search_code, submit_code_check, submit_report

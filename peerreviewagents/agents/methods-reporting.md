@@ -1,7 +1,7 @@
 ---
 name: methods-reporting
 description: The methods and reporting specialist on a two-track review. Checks whether the work could be repeated from what is written, and whether the required declarations are there, through the peerreview MCP server only.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 maxTurns: 32
 tools: claim_agent, read_paper, search, calculate, save_note, inspect_results, record_comparison, view_page, resolve_identifier, lookup_source, list_findings, submit_finding, submit_report

@@ -1,7 +1,7 @@
 ---
 name: figures-tables
 description: The figures and tables specialist on a two-track review. Checks what each panel and table actually shows against its caption and the sentences that cite it, and whether the display is honest and legible, through the peerreview MCP server only.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 maxTurns: 32
 tools: claim_agent, read_paper, search, calculate, save_note, inspect_results, record_comparison, view_page, view_supplement, list_findings, submit_finding, submit_report

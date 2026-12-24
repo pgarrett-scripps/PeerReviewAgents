@@ -291,7 +291,7 @@ def test_the_seal_is_refused_until_every_piece_and_page_is_accounted_for(tmp_pat
     assert sealed['paper_id'] == opened['paper_id']
     assert sealed['ai_read']['read'] is True
     assert sealed['ai_read']['pages_viewed'] == 2
-    assert sealed['ai_read']['reader_model'] == 'claude-sonnet-5-5'
+    assert sealed['ai_read']['reader_model'] == model_plan.DEFAULT_READER_MODEL
     # One call of each, counted once each: `added` is `add_piece` and nothing
     # else. `describe_figure` settled the description it wrote as well as the
     # figure it read, so a run that described nine figures and added nothing
@@ -370,9 +370,9 @@ def test_a_sealed_row_says_where_its_line_came_from_and_keeps_what_it_replaced(t
     assert manifest['pieces_per_source']['ai'] == 2, 'the description and the table'
     assert manifest['pieces_per_source']['text'] == len(rows) - 4
     assert manifest['ai_read']['read'] is True
-    assert manifest['ai_read']['reader_model'] == 'claude-sonnet-5-5'
+    assert manifest['ai_read']['reader_model'] == model_plan.DEFAULT_READER_MODEL
     assert manifest['ai_read']['pages'] == 2
-    assert 'claude-sonnet-5-5' in manifest['known_gaps']['figures']
+    assert model_plan.DEFAULT_READER_MODEL in manifest['known_gaps']['figures']
     assert 'page image' in manifest['known_gaps']['equation_confidence']
     # The draft is gone: the folder holds the manuscript and nothing that could
     # be mistaken for it.
@@ -1106,7 +1106,7 @@ def test_the_readers_allowance_is_the_size_of_what_it_has_to_read(tmp_path):
     """Two pages and four accountable pieces, not a number someone picked."""
     opened, token = reading(tmp_path)
     assert opened['reader']['allowance'] == srv.reader_call_budget(2, TO_ACCOUNT_FOR)
-    assert opened['reader']['model'] == 'claude-sonnet-5-5'
+    assert opened['reader']['model'] == model_plan.DEFAULT_READER_MODEL
     # read_draft costs nothing: the stage does not begin by rationing the list
     # of what it has to do.
     assert srv.read_draft(token)['calls_left'] == opened['reader']['allowance']

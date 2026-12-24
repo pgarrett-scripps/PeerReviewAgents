@@ -95,9 +95,9 @@ ordered list, wrapping round:
 
 | Slot | Default | Flag |
 | --- | --- | --- |
-| `core-1`, `core-2`, `core-3`, … | `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5`, then round again | `--reviewer-models A,B,C` |
+| `core-1`, `core-2`, `core-3`, … | `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5`, then round again | `--reviewer-models A,B,C` |
 | `revision-1` | `core-1`'s model: it is `core-1` revising its own findings | `--reviewer-models` |
-| `spec-*` | `claude-sonnet-5-5` | `--specialist-model` |
+| `spec-*` | `claude-sonnet-5-6` | `--specialist-model` |
 | `cite-1`, `cite-2`, … | `claude-haiku-5-5` | `--citation-workers N`, `--citation-worker-model` |
 | `editor` | `claude-fable-5-2` | `--editor-model` |
 

@@ -1,7 +1,7 @@
 ---
 name: code
 description: The code specialist on a two-track review. Reads the paper against the snapshot of the code behind it - what the methods say was done against what the code does - through the peerreview MCP server only. Runs only when the review was given code.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 maxTurns: 48
 tools: claim_agent, read_paper, search, calculate, save_note, inspect_results, record_comparison, view_page, list_code, read_code, search_code, list_findings, submit_finding, submit_report

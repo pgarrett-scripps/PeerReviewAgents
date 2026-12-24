@@ -26,7 +26,7 @@ from peerreviewagents.runs import read_run
 
 FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'single-column.pdf'
 SONNET, OPUS, HAIKU, FABLE = (
-    'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2')
+    model_plan.ALIASES[family] for family in ('sonnet', 'opus', 'haiku', 'fable'))
 
 
 @pytest.fixture(autouse=True)
@@ -159,6 +159,14 @@ def test_a_model_this_login_cannot_run_is_refused_by_slot_flag_and_name():
     assert 'core-2' in line and 'gpt-9' in line
     assert '--reviewer-models' in line
     assert 'no model was run' in line
+
+
+@pytest.mark.parametrize('retired', ['claude-sonnet-5-5', 'claude-opus-5-5'])
+def test_a_version_this_module_moved_past_is_a_model_it_does_not_know(retired):
+    """No alias and no fallback: the old id is refused, never run as the new one."""
+    with pytest.raises(ValueError) as refused:
+        model_plan.refuse(model_plan.assign(('core-1',), reviewers=retired))
+    assert f'{retired}, which is not a model this version knows' in str(refused.value)
 
 
 def test_each_slot_names_the_flag_that_changes_it():
