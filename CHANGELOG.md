@@ -11,6 +11,30 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The editor reads every finding, and the server holds it to that.**
+  `list_findings` answered with one result that a large run made longer than
+  Claude Code passes on, so an editor could group findings it had never read.
+  It is now served in numbered parts, each under the limit `read_paper` uses,
+  with `part`, `parts` and `next`; a finding is never split or shortened and
+  always comes with its comment, and the stage reports and the ledger come after
+  the findings. `submit_issues` and `submit_editor` are refused until the editor
+  has been served every part, and the refusal names the ones it has not read. A
+  finding that changes makes only its own part unread. `submit_editor` is also
+  refused until the whole manuscript has been served, as `submit_issues` was.
+- **`list_findings` takes only `part`.** `include_comment` and `track` are gone,
+  and so are `order` and the `id` and `track` of each finding. Fields that say
+  nothing are left out: an empty one, `document` for the manuscript, and
+  `end_line` where it is the line. What the editor holds moved to a new
+  editor-only tool, `list_issues`. A script of your own for the editor's seat
+  has to call `slot.all_findings()` before it submits.
+- **The other answers that grow with the paper, the code or the findings are held
+  to the same limit.** `citation_rows` and `list_code` come in parts, and
+  `citation_rows` has no `omitted`, because no row is left out.
+  `claim_citation_batch` claims only the rows it can hand over whole. `method_claims` and `fix_queue` say how many are `waiting` for the
+  next call. The lists in the Read stage's answers, `claim_agent`,
+  `inspect_results`, `search_code` and refusals stop at what fits and say how
+  much they left out. A finding, a report, a code verdict or a fix-check problem
+  too long to serve whole is refused when it is submitted.
 - **A core reviewer says what it covered.** `submit_report` takes `coverage`,
   and a core slot is refused without it: one row for each of `claims`,
   `comparators`, `measurement`, `interventions`, `replication` and

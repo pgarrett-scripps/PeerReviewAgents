@@ -107,7 +107,7 @@ CHECKED = {
         'closed': {'type': 'boolean',
                    'description': 'true only if submit_report returned closed'},
         'claims': {'type': 'integer',
-                   'description': 'how many claims method_claims handed you'},
+                   'description': 'how many claims method_claims handed you, over all calls'},
         'confirmed': {'type': 'integer'},
         'contradicted': {'type': 'integer'},
         'not_shown': {'type': 'integer', 'description': 'verdicts of not-shown'},
@@ -156,7 +156,8 @@ ANSWER = {
     'properties': {
         'answered': {'type': 'integer',
                      'description': 'how many problems you stored a verdict for'},
-        'count': {'type': 'integer', 'description': 'how many problems fix_queue handed you'},
+        'count': {'type': 'integer',
+                  'description': 'how many problems fix_queue handed you, over all calls'},
         'fixed': {'type': 'integer'},
         'not_fixed': {'type': 'integer', 'description': 'verdicts of not-fixed'},
         'cannot_tell': {'type': 'integer', 'description': 'verdicts of cannot-tell'},
@@ -572,8 +573,9 @@ def code_check_prompt(slot, code, limit=0):
         + code + '", then call method_claims: it hands you the findings that assert or assume a'
         ' method, each with the passage of the paper it cites'
         + (f', at most {limit} of them' if limit else '')
-        + '. For each one, find the code that does the step with list_code, search_code and'
-        ' read_code, and answer with submit_code_check: confirmed where the code does what the'
+        + '. Where its answer says some are waiting, call it again once you have answered the'
+        ' ones you have. For each one, find the code that does the step with list_code,'
+        ' search_code and read_code, and answer with submit_code_check: confirmed where the code does what the'
         ' finding says, contradicted where it does something else and the finding does not'
         ' survive it, not-shown where the code does not settle it. confirmed and contradicted'
         ' carry the passage of the code that decides it, quoted exactly as read_code served it;'
@@ -587,7 +589,9 @@ def editor_prompt(code):
     """The editor: every finding at once, grouped into issues and ruled on."""
     return (
         'Every reviewer and specialist has reported. Claim slot="editor" with claim_code="'
-        + code + '", read every finding with list_findings, then group them into issues: one'
+        + code + '", read every line of the paper with read_paper, then every finding and its'
+        ' comment with list_findings. It comes in numbered parts: read all of them, because the'
+        ' server refuses your issues until you have. Then group the findings into issues: one'
         ' issue per problem with the findings that raised it as its members, a severity, a'
         ' category, a rank and the paragraph the authors read. Send them with submit_issues, at'
         ' most issue_model.batch_limit from your claim answer per call and as many calls as you'
@@ -598,8 +602,8 @@ def editor_prompt(code):
         " submit_issues' retire beside the batch that replaces it. Then close with submit_editor:"
         ' the summary, a ruling by name on every escalated finding, and the two-axis verdict in'
         ' words. If a call returns problems, fix exactly those and send that batch again; what'
-        ' you submitted before is kept. Close with submit_report, and report how many batches you'
-        ' sent in the batches field.'
+        ' you submitted before is kept, and list_issues shows it. Close with submit_report, and'
+        ' report how many batches you sent in the batches field.'
     )
 
 
@@ -612,8 +616,9 @@ def check_prompt(slot, code):
         ' alone and works once, so do not claim any other slot. Then call read_paper and read'
         ' every line of the new draft — it costs nothing — and then fix_queue, which hands you'
         ' your problems with the quotation(s) of the old draft each was raised against and'
-        ' whether those words are still in this one. Answer every problem with submit_fix_check:'
-        ' fixed where this draft no longer has it, not-fixed where it still does, cannot-tell'
+        ' whether those words are still in this one. Where its answer says some are waiting, call'
+        ' it again once you have answered the ones you have. Answer every problem with'
+        ' submit_fix_check: fixed where this draft no longer has it, not-fixed where it still does, cannot-tell'
         ' where this draft does not settle it. fixed and not-fixed carry a quotation of this'
         ' draft, exact as read_paper served it, which the server checks before anything is'
         ' stored; where the fix was a deletion there is nothing left to quote, so answer with the'

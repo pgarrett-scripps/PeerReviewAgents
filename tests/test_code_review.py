@@ -35,7 +35,7 @@ import tracemalloc
 from pathlib import Path
 
 import pytest
-from manuscripts import seal_converted
+from manuscripts import read_findings, seal_converted
 
 from peerreviewagents import agents as agent_pack
 from peerreviewagents.engine import code_source
@@ -158,6 +158,7 @@ def claim(slot):
     if 'read_paper' in run.agent_for(taken['agent_token']).allowed:
         for part in range(1, srv.paper_view.served(run.base) + 1):
             assert isinstance(srv.read_paper(taken['agent_token'], part=part), str)
+    read_findings(taken['agent_token'])
     return taken
 
 

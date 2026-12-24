@@ -10,7 +10,7 @@ import json
 import re
 from decimal import Decimal, InvalidOperation
 
-from . import paper_base, quotes
+from . import paper_base, quotes, served
 from .storage import digest
 
 VERSION = 'result-map-v2'
@@ -160,12 +160,17 @@ def inspect_results(mapping, line=None, document=paper_base.MAIN_DOCUMENT, max_c
         selected.append(item)
         used += length
     chosen_where = {_where(node) for node in selected}
-    return {'version': VERSION, 'nodes': selected,
-            'edges': [e for e in mapping['edges'] if (e['document'], e['from']) in chosen_where],
-            'checks': [c for c in mapping['checks']
-                       if any((c['document'], number) in chosen_where for number in c['lines'])],
+    edges = [e for e in mapping['edges'] if (e['document'], e['from']) in chosen_where]
+    checks = [c for c in mapping['checks']
+              if any((c['document'], number) in chosen_where for number in c['lines'])]
+    view = {'version': VERSION, 'nodes': selected,
+            'edges': served.fitting(edges, 10000), 'checks': served.fitting(checks, 8000),
             'coverage': mapping['coverage'], 'nodes_omitted_from_view': len(nodes)-len(selected),
             'limitation': mapping['limitation']}
+    for name, rows in (('edges', edges), ('checks', checks)):
+        if len(view[name]) < len(rows):
+            view[name + '_omitted_from_view'] = len(rows) - len(view[name])
+    return view
 
 
 #: An observation's anchor and its value, beside the dimensions. ``document``

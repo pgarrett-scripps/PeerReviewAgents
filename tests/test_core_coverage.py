@@ -154,6 +154,8 @@ def test_it_is_stored_and_shown_and_not_handed_to_the_editor(tmp_path):
 
 def test_no_other_slot_needs_one_and_none_is_kept_from_one(tmp_path):
     def editor(slot):
+        slot.whole_paper()
+        slot.all_findings()
         slot.submit_editor(summary='Nothing to raise.', significance='Would matter.',
                            strength_of_evidence='Supported.', verdict_reasoning='It holds.')
         assert slot.coverage() is None

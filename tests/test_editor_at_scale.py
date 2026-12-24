@@ -26,7 +26,7 @@ import json
 from pathlib import Path
 
 import pytest
-from manuscripts import COVERAGE, seal_converted
+from manuscripts import COVERAGE, read_findings, seal_converted
 
 from peerreviewagents import issues as issue_model
 from peerreviewagents.plugin import server as srv
@@ -75,6 +75,7 @@ def read_whole_paper(token):
     if 'read_paper' in run.agent_for(token).allowed:
         for part in range(1, srv.paper_view.served(run.base) + 1):
             assert isinstance(srv.read_paper(token, part=part), str)
+    read_findings(token)
     return token
 
 
@@ -202,10 +203,10 @@ def test_sixty_findings_reach_the_review_in_batches_of_issues(tmp_path):
     uids = submit_the_ledger(run)
 
     editor = token_for('editor')
-    listed = srv.list_findings(editor)
-    assert listed['count'] == LEDGER
-    assert listed['findings_without_issue'] == LEDGER
-    assert listed['issues'] == [], 'nothing is grouped before the editor groups it'
+    assert srv.list_findings(editor)['count'] == LEDGER
+    held = srv.list_issues(editor)
+    assert held['findings_without_issue'] == LEDGER
+    assert held['issues'] == [], 'nothing is grouped before the editor groups it'
 
     issues = grouped(uids)
     assert len(issues) == 20

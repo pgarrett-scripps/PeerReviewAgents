@@ -82,6 +82,7 @@ import subprocess
 from pathlib import Path
 
 from ..names import RUN_DIRECTORY, RUN_MARKERS
+from . import served as serving
 from .storage import digest, read, write
 
 #: The file the snapshot's record is written to, inside the snapshot folder.
@@ -371,6 +372,9 @@ CELL_MARK = '# %% notebook cell {number} ({kind})'
 #: context window for a file nobody needed all of.
 PART_LINES = 300
 MAX_LINE_CHARACTERS = 400
+#: The characters of text in one part, under what a tool result may hold. The
+#: rest is for what is said beside the text: the hash, the columns, the note.
+PART_CHARACTERS = serving.ROOM - 6000
 
 #: How many matches :meth:`CodeDesk.search_code` answers with.
 SEARCH_HITS = 40
@@ -1264,6 +1268,24 @@ def _clip(line):
     return line[:MAX_LINE_CHARACTERS] + ' … [' + str(len(line)) + ' characters]'
 
 
+def _part_starts(lines):
+    """The index each part of a file starts at: :data:`PART_LINES`, or fewer long ones.
+
+    Three hundred lines of ordinary code are a short answer, and three hundred
+    lines of a data file are not. The length counted is the one the reader is
+    handed, with the tabs and quotation marks escaped.
+    """
+    starts, used = [0], 0
+    for index, line in enumerate(lines):
+        size = len(json.dumps(_clip(line), ensure_ascii=False)) + 10
+        if index > starts[-1] and (index - starts[-1] >= PART_LINES
+                                   or used + size > PART_CHARACTERS):
+            starts.append(index)
+            used = 0
+        used += size
+    return starts
+
+
 class CodeDesk:
     """The snapshot, read only, in the shape the server's dispatch expects.
 
@@ -1539,8 +1561,12 @@ class CodeDesk:
                 if (not prefix or row['path'] == prefix or row['path'].startswith(prefix + '/'))
                 and (not glob or Path(row['path']).match(glob))]
 
-    def list_code(self, path='', pattern=''):
-        """The files in the snapshot, the data it lists, and what was left out."""
+    def list_code(self, path='', pattern='', part=1):
+        """The files in the snapshot, the data it lists, and what was left out.
+
+        A large snapshot is listed in parts: the files first and then the data,
+        one sequence of whole rows. Everything else is the same in each part.
+        """
         prefix = str(path or '').strip().lstrip('./')
         glob = str(pattern or '').strip()
         rows = self._matching(self.manifest.get('files') or [], prefix, glob)
@@ -1552,23 +1578,30 @@ class CodeDesk:
             seen = folders.setdefault(where, {'files': 0, 'bytes': 0})
             seen['files'] += 1
             seen['bytes'] += int(row['bytes'] or 0)
-        return {
+        files = [{'path': row['path'], 'lines': row['lines'], 'bytes': row['bytes'],
+                  'extracted': str(row.get('extracted') or ''),
+                  'data': bool(row.get('data')), 'partial': bool(row.get('partial'))}
+                 for row in rows]
+        data = [{'path': row['path'], 'bytes': row['bytes'], 'kind': row['kind'],
+                 'readable': bool(row['readable']), 'reason': str(row['reason'] or ''),
+                 'fetched': bool(row.get('fetched'))}
+                for row in held[:DATA_ROWS]]
+        shown = serving.fitting([{name: seen} for name, seen in sorted(folders.items())], 6000)
+        answer = {
+            'part': part,
+            'parts': 0,
             'origin': self.origin,
-            'files': [{'path': row['path'], 'lines': row['lines'], 'bytes': row['bytes'],
-                       'extracted': str(row.get('extracted') or ''),
-                       'data': bool(row.get('data')), 'partial': bool(row.get('partial'))}
-                      for row in rows],
+            'files': [],
             'count': len(rows),
             'files_in_snapshot': len(self.rows),
             # The data the code holds: listed, not copied, and fetched when
             # this lane asks for one. It is the only way the reviewer learns
             # that the file an answer is in exists at all.
-            'data': [{'path': row['path'], 'bytes': row['bytes'], 'kind': row['kind'],
-                      'readable': bool(row['readable']), 'reason': str(row['reason'] or ''),
-                      'fetched': bool(row.get('fetched'))}
-                     for row in held[:DATA_ROWS]],
+            'data': [],
             'data_count': len(held),
-            'data_folders': dict(sorted(folders.items())),
+            # The folders that fit, and how many there are.
+            'data_folders': {name: seen for one in shown for name, seen in one.items()},
+            'data_folder_count': len(folders),
             'data_use': dict(self.data_use),
             'data_note': ('Data files are listed, not copied. Call read_code on one to '
                           'fetch it — a file over ' + str(self.caps['max_file_bytes'])
@@ -1578,7 +1611,8 @@ class CodeDesk:
                           ) if held else '',
             # What is not here, so that "the code does not do that" is never
             # read off a snapshot that simply left the file out.
-            'skipped': [dict(one) for one in (self.manifest.get('skipped') or [])[:40]],
+            'skipped': serving.fitting(
+                [dict(one) for one in (self.manifest.get('skipped') or [])[:40]], 8000),
             'skipped_count': len(self.manifest.get('skipped') or []),
             'truncated': str(self.manifest.get('truncated') or ''),
             # What a cap left out, by kind, and program source on its own:
@@ -1587,6 +1621,16 @@ class CodeDesk:
             'left_out_kinds': dict(self.manifest.get('left_out_kinds') or {}),
             'source_cut': int(self.manifest.get('source_cut') or 0),
         }
+        packed = serving.parts([('files', row) for row in files]
+                               + [('data', row) for row in data],
+                               serving.ROOM - serving.characters(answer))
+        if type(part) is not int or isinstance(part, bool) or not 1 <= part <= len(packed):
+            raise ValueError('This listing is served in ' + str(len(packed))
+                             + ' part(s), so part must be 1 to ' + str(len(packed)) + '.')
+        answer['parts'] = len(packed)
+        for name, row in packed[part - 1]:
+            answer[name].append(row)
+        return answer
 
     def read_code(self, path, part=1):
         """One file of the snapshot, as numbered lines, in parts.
@@ -1607,12 +1651,13 @@ class CodeDesk:
         """
         row = self._path(path, fetch=True)
         lines = self._lines(row)
-        parts = max(1, -(-len(lines) // PART_LINES))
+        starts = _part_starts(lines)
+        parts = len(starts)
         if type(part) is not int or isinstance(part, bool) or not 1 <= part <= parts:
             raise ValueError(row['path'] + ' is served in ' + str(parts)
                              + ' part(s), so part must be 1 to ' + str(parts) + '.')
-        first = (part - 1) * PART_LINES + 1
-        served = lines[first - 1:first - 1 + PART_LINES]
+        first = starts[part - 1] + 1
+        served = lines[first - 1:starts[part] if part < parts else len(lines)]
         self.opened.add(row['path'])
         answer = {
             'path': row['path'],
@@ -1692,13 +1737,17 @@ class CodeDesk:
             if len(hits) >= SEARCH_HITS:
                 break
         self.searches.append(wanted)
+        matches = serving.fitting(hits, 30000)
+        cut = len(hits) >= SEARCH_HITS or len(matches) < len(hits)
         return {'query': wanted, 'regex': bool(regex), 'files_searched': searched,
-                'matches': hits, 'count': len(hits),
-                'complete': len(hits) < SEARCH_HITS and not refused,
+                'matches': matches, 'count': len(matches),
+                'complete': not cut and not refused,
                 'data_fetched': fetched,
-                'data_refused': refused,
-                'note': ('The first ' + str(SEARCH_HITS) + ' matches. Narrow the search or '
-                         'name a path.') if len(hits) >= SEARCH_HITS else ''}
+                # The ones that fit. The count is all of them.
+                'data_refused': serving.fitting(refused, 6000),
+                'data_refused_count': len(refused),
+                'note': ('The first ' + str(len(matches)) + ' matches. Narrow the search or '
+                         'name a path.') if cut else ''}
 
     # --- what makes a code finding evidence --------------------------------
 

@@ -25,7 +25,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import pages, paper_base
+from . import pages, paper_base, served
 from .storage import write
 
 #: The kinds this stage must account for, as the reader sees them. A figure is
@@ -98,7 +98,8 @@ MOST_ABSORBED = 3
 #: reader that needs more of it is reading the page image anyway.
 CONTEXT_CHARACTERS = 300
 
-#: Pieces per part of a long listing.
+#: Pieces per part of a long listing, at most. A part holds fewer when their
+#: text is long, because a table or an equation is always listed whole.
 PART_PIECES = 120
 
 
@@ -448,6 +449,44 @@ def outstanding(draft):
             'lost_pages': [page for page in lost_pages(draft) if not page['added']]}
 
 
+def left_to_do(draft):
+    """:func:`outstanding` as an answer carries it: the start of each list.
+
+    A long paper has hundreds of pieces to settle and every repair answers with
+    what is left, so the lists are cut to what one answer has room for and
+    ``not_listed`` counts the rest of each. The lists shorten as the work is
+    done, so what was not listed comes into view. The gate reads
+    :func:`outstanding`, which is never cut.
+    """
+    left = outstanding(draft)
+    shown = {'pieces': served.fitting(left['pieces'], 9000),
+             'pages': served.fitting(left['pages'], 2500),
+             'lost_pages': served.fitting(left['lost_pages'], 2500)}
+    more = {name: len(left[name]) - len(rows) for name, rows in shown.items()
+            if len(rows) < len(left[name])}
+    if more:
+        shown['not_listed'] = more
+    return shown
+
+
+def draft_parts(pieces):
+    """The listing's rows in parts: :data:`PART_PIECES` of them, or what fits."""
+    rows = []
+    for piece in pieces:
+        row = {'piece': piece.get('piece_id'), 'kind': str(piece.get('kind') or 'paragraph'),
+               'section': piece.get('section'), 'page': piece.get('page'),
+               'source': piece.get('source') or 'text', 'text': shown(piece)}
+        needs = account_kind(piece)
+        if needs:
+            row['account'] = needs
+            row['settled'] = (piece.get('read') or {}).get('action')
+        if piece.get('confidence') is not None:
+            row['confidence'] = piece['confidence']
+        rows.append(row)
+    return [part[start:start + PART_PIECES] for part in served.parts(rows, 29000)
+            for start in range(0, max(1, len(part)), PART_PIECES)]
+
+
 def tally(draft):
     """How the stage went: pieces by what was done to them, and pages opened.
 
@@ -738,25 +777,13 @@ class Desk:
         pieces = self.draft['documents'][name]
         if part in (None, ''):
             part = 1
-        parts = max(1, -(-len(pieces) // PART_PIECES))
+        listing = draft_parts(pieces)
+        parts = len(listing)
         if type(part) is not int or not 1 <= part <= parts:
             raise ValueError('Part must be between 1 and ' + str(parts))
-        chosen = pieces[(part - 1) * PART_PIECES:part * PART_PIECES]
-        listed = []
-        for piece in chosen:
-            row = {'piece': piece.get('piece_id'), 'kind': str(piece.get('kind') or 'paragraph'),
-                   'section': piece.get('section'), 'page': piece.get('page'),
-                   'source': piece.get('source') or 'text', 'text': shown(piece)}
-            needs = account_kind(piece)
-            if needs:
-                row['account'] = needs
-                row['settled'] = (piece.get('read') or {}).get('action')
-            if piece.get('confidence') is not None:
-                row['confidence'] = piece['confidence']
-            listed.append(row)
-        left = outstanding(self.draft)
+        left = left_to_do(self.draft)
         answer = {'document': name, 'documents': documents, 'part': part, 'parts': parts,
-                  'pieces': listed, 'outstanding': left,
+                  'pieces': listing[part - 1], 'outstanding': left,
                   'page_count': int(self.draft.get('page_count') or 0),
                   'reading': ('The text here is the converter\'s, and so is every `kind`: it '
                               'guesses from the layout, and it is wrong often enough that a '
@@ -845,7 +872,7 @@ class Desk:
         self.save()
         return {'piece': piece_id, 'kind': 'equation', 'source': piece['source'],
                 'text': rendered(piece), 'replaced': piece['original'],
-                'outstanding': outstanding(self.draft)}
+                'outstanding': left_to_do(self.draft)}
 
     def replace_table(self, piece_id, rows, page):
         """Rewrite one table's cells from the page image, row by row."""
@@ -861,7 +888,7 @@ class Desk:
         self.save()
         return {'piece': piece_id, 'kind': 'table', 'source': piece['source'],
                 'text': rendered(piece), 'replaced': piece['original'],
-                'outstanding': outstanding(self.draft)}
+                'outstanding': left_to_do(self.draft)}
 
     def describe_figure(self, piece_id, description, page, absorb=()):
         """Write what the figure's image shows, as a piece after its caption.
@@ -913,7 +940,7 @@ class Desk:
         removed = self.shed(document, taken)
         self.save()
         answer = {'piece': piece_id, 'description_piece': written['piece_id'], 'source': 'ai',
-                  'text': rendered(written), 'outstanding': outstanding(self.draft)}
+                  'text': rendered(written), 'outstanding': left_to_do(self.draft)}
         if folded:
             answer['absorbed'] = folded
             answer['removed'] = removed
@@ -950,7 +977,7 @@ class Desk:
         self.draft['documents'][document].insert(index + 1, piece)
         self.save()
         return {'piece': piece['piece_id'], 'kind': kind, 'after': after, 'source': 'ai',
-                'text': rendered(piece), 'outstanding': outstanding(self.draft)}
+                'text': rendered(piece), 'outstanding': left_to_do(self.draft)}
 
     def reread_piece(self, piece_id, page, parts, absorb=()):
         """One converted piece re-read as the pieces the page actually prints.
@@ -1053,7 +1080,7 @@ class Desk:
         answer = {'replaced': piece_id, 'pieces': [one['piece_id'] for one in written],
                   'kinds': [one['kind'] for one in written], 'source': 'ai-reconstructed',
                   'text': '\n'.join(rendered(one) for one in written),
-                  'was': original_of(piece), 'outstanding': outstanding(self.draft)}
+                  'was': original_of(piece), 'outstanding': left_to_do(self.draft)}
         if folded:
             answer['absorbed'] = folded
             answer['removed'] = removed
@@ -1094,7 +1121,7 @@ class Desk:
         self.save()
         return {'withdrawn': piece_id, 'kind': str(piece.get('kind') or ''),
                 'text': rendered(piece), 'unsettled': unsettled,
-                'outstanding': outstanding(self.draft)}
+                'outstanding': left_to_do(self.draft)}
 
     def merge_equations(self, piece_ids, latex, number, page):
         """One equation the converter split up, put back together.
@@ -1152,7 +1179,7 @@ class Desk:
         self.save()
         return {'piece': keeper['piece_id'], 'removed': removed, 'source': keeper['source'],
                 'text': rendered(keeper), 'replaced': keeper['original'],
-                'outstanding': outstanding(self.draft)}
+                'outstanding': left_to_do(self.draft)}
 
     def confirm_piece(self, piece_id, page):
         """Say that the converter's text is what the page prints, having looked."""
@@ -1161,7 +1188,7 @@ class Desk:
         settle(piece, 'confirmed', page)
         self.save()
         return {'piece': piece_id, 'kind': account_kind(piece), 'source': piece.get('source'),
-                'text': rendered(piece), 'outstanding': outstanding(self.draft)}
+                'text': rendered(piece), 'outstanding': left_to_do(self.draft)}
 
     def next_id(self):
         highest = 0

@@ -6,7 +6,7 @@ inside a session, so there is nothing to wire up twice.
 
 ```
 peerreview review  →  peerreviewagents.plugin  →  peerreviewagents.plugin.server
-  (the command)         (the orchestrator and      (47 MCP tools, the ledger,
+  (the command)         (the orchestrator and      (48 MCP tools, the ledger,
                          one Claude Code             the run files, served over
                          session per agent)          loopback for this run)
 ```
@@ -2074,7 +2074,7 @@ PROBLEMS = [
 ]
 
 def checker(slot):
-    for problem in slot.fix_queue()['problems']:      # this lane's own batch
+    for problem in slot.fix_queue()['problems']:      # what fits of this lane's batch
         if problem['id'] == 'i01':
             slot.submit_fix_check('i01', 'fixed', quote=slot.line(14), line=14,
                                   note='The abstract now reports 24%.')
@@ -2161,7 +2161,8 @@ def reviewer(slot):
     slot.submit_report('What I read and what I raised.', coverage=slot.coverage())
 
 def editor(slot):
-    found = slot.list_findings()['findings']
+    slot.whole_paper()
+    found = slot.all_findings()        # every part of list_findings
     slot.submit_issues([{
         'name': 'the-abstract-overstates-the-result', 'severity': 'major',
         'category': 'claims-and-conclusions', 'rank': 1,
@@ -2226,6 +2227,20 @@ run = read_run(folder)                 # or review.read(), which is the same
   and `slot.read_paper()` with no `part` is the same thing under the tool's own
   name. The default scripts do it first thing; a script that skips it is
   refused, which is the point of the rule and not a gap in the helper.
+- **An editor script calls `slot.all_findings()` before it submits anything.**
+  `list_findings` is served in numbered parts that each fit in a tool result,
+  and `submit_issues` and `submit_editor` are refused, with
+  `unread_finding_parts`, until the editor has been served every one.
+  `all_findings()` reads them all and returns the findings in order, each with
+  its comment. A finding filed or changed after that makes its own part unread
+  again. The issues held and the findings no issue holds yet are in
+  `slot.list_issues()`, not in `list_findings`.
+- **An answer that grows with the paper, the code or the findings is kept to
+  what a tool result may hold.**
+  `list_findings`, `list_issues`, `citation_rows` and `list_code` take `part`
+  and answer with `parts`. `method_claims` and `fix_queue` hand over what fits
+  and say how many are `waiting`: answer those and call again.
+  `claim_citation_batch` claims only the rows it can hand over whole.
 - **What a seat spends is `tokens=`,** one number for every seat in the run
   (1000 by default), and `slot.spend(n)` inside a script is that seat's own.
   The ceilings in the plan — `per_run_tokens`, `per_agent_tokens`, as
@@ -2504,8 +2519,8 @@ a token for — the reviewer read tools, `save_note`, `submit_finding`,
 `claim_agent`, `reissue_claim_code`, `resolve_citations`,
 `claim_citation_batch` and `submit_citation_verdict` — is refused with the run's
 status, and the refusal is not logged: the logs are the record of the review
-that was written. `run_status` and `list_findings` still answer, and write
-nothing. The test for this calls every registered tool over a finished
+that was written. `run_status`, `list_findings` and `list_issues` still answer,
+and write nothing. The test for this calls every registered tool over a finished
 two-track run and digests every file in the folder between calls.
 
 A lookup pass that is already in flight is the one writer a guard on the call

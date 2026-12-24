@@ -46,7 +46,7 @@ import re
 from pathlib import Path
 
 import pytest
-from manuscripts import COVERAGE, seal_converted
+from manuscripts import COVERAGE, read_findings, seal_converted
 
 from peerreviewagents import read_run
 from peerreviewagents.engine.run_report import report_blocks
@@ -144,6 +144,7 @@ def claim(slot):
     if 'read_paper' in run.agent_for(taken['agent_token']).allowed:
         for part in range(1, srv.paper_view.served(run.base) + 1):
             assert isinstance(srv.read_paper(taken['agent_token'], part=part), str)
+    read_findings(taken['agent_token'])
     return taken['agent_token']
 
 
@@ -234,6 +235,7 @@ def close_every_stage(run, done=()):
 def write_the_review(run, editor, issues, done=()):
     """The editor's close and the recorder's write, with nothing left open."""
     close_every_stage(run, done=done)
+    read_findings(editor)  # the stages closed above filed reports it has not seen
     answer = srv.submit_issues(editor, issues)
     assert answer.get('stored') == len(issues), answer
     accepted = srv.submit_editor(
@@ -404,7 +406,7 @@ def test_a_marked_method_the_code_confirms_keeps_its_place_and_carries_the_quote
     editor = claim('editor')
     listed = srv.list_findings(editor)
     assert [one['finding_uid'] for one in listed['findings']] == [uid]
-    assert listed['contradicted_by_code'] == []
+    assert 'contradicted_by_code' not in listed
     issue = {'name': 'The threshold is never stated', 'severity': 'moderate',
              'category': 'methods-and-reporting', 'rank': 1,
              'statement': 'The methods do not state how few scored papers a domain may have '
@@ -457,7 +459,7 @@ def test_a_claim_the_code_does_not_settle_leaves_the_finding_exactly_as_filed(
     assert srv.submit_report(checker, 'One claim, not settled by the code.').get('closed')
 
     editor = claim('editor')
-    assert srv.list_findings(editor)['contradicted_by_code'] == []
+    assert 'contradicted_by_code' not in srv.list_findings(editor)
     issue = {'name': 'The exclusion rule is never given', 'severity': 'moderate',
              'category': 'methods-and-reporting', 'rank': 1,
              'statement': 'The methods never say which records were dropped.',
@@ -642,7 +644,7 @@ def test_a_run_given_no_code_plans_no_check_and_is_the_review_it_always_was(tmp_
 
     editor = claim('editor')
     listed = srv.list_findings(editor)
-    assert listed['contradicted_by_code'] == []
+    assert 'contradicted_by_code' not in listed
     assert 'contradicted_reason' not in listed
     issue = {'name': 'The step is never stated', 'severity': 'moderate',
              'category': 'methods-and-reporting', 'rank': 1,
@@ -693,6 +695,7 @@ def test_the_run_reading_carries_the_check_and_a_thrown_out_only_review_is_finis
     editor = claim('editor')
     assert srv.list_findings(editor)['findings'] == []
     close_every_stage(run, done=('core-1', srv.CHECK_TRACK))
+    read_findings(editor)
     accepted = srv.submit_editor(
         editor,
         summary='The one problem the panel raised is not what the code does.',

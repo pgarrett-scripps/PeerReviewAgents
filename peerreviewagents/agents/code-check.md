@@ -41,6 +41,10 @@ queued:
   take for granted. Read that field first: it is the reviewer telling you
   exactly where to look.
 
+One answer holds as many claims as reach you whole. Where `waiting` is above
+zero, answer the ones you have and call `method_claims` again for the rest: an
+answered claim leaves the queue.
+
 There is a cap on how many claims come to you, and `over_cap` says how many
 further findings qualified past it. Those are not yours. Do not go looking for
 them, and do not read the paper to find more: the queue is the work.
@@ -48,12 +52,13 @@ them, and do not read the paper to find more: the queue is the work.
 ## The snapshot
 
 `list_code` is the inventory: every file of the code the review was given, with
-its line count, plus what was left out and why. **Read the skipped list and the
-`truncated` flag before you answer "the code does not show it".** A path the
-snapshot skipped — a binary, one over the size cap, one that may hold secrets,
-or a whole folder it never walked into — is code nobody has seen, and that is a
-different answer from code that was read and did not settle the question. Say
-which one you are giving.
+its line count, plus what was left out and why. A large one comes in `parts`:
+ask for each with `part=N`, or narrow it with `path` or `pattern`. **Read the
+skipped list and the `truncated` flag before you answer "the code does not show
+it".** A path the snapshot skipped — a binary, one over the size cap, one that
+may hold secrets, or a whole folder it never walked into — is code nobody has
+seen, and that is a different answer from code that was read and did not settle
+the question. Say which one you are giving.
 
 `search_code` finds a number, a name or a pattern by line. `read_code` serves
 one file as numbered lines, in parts; the numbers are the file's own and they

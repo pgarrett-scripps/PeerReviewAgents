@@ -494,6 +494,8 @@ def test_a_scripted_slot_is_confined_to_the_tools_its_agent_is_granted(tmp_path)
 def test_a_scripted_review_raises_the_refusal_a_model_would_have_read(tmp_path):
     """A refused tool raises where the call was made, and again out of the run."""
     def editor(slot):
+        slot.whole_paper()
+        slot.all_findings()
         slot.submit_editor(summary='Closed with nothing grouped.')
 
     with pytest.raises(peerreviewagents.ReviewRefused) as refused:

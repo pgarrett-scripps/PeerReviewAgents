@@ -44,6 +44,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .engine.served import ROW_CHARACTERS, in_list
 from .issues import ISSUE_SEVERITIES, members_of, rows_of
 from .names import PROBLEMS_SCHEMA_VERSION
 
@@ -160,6 +161,10 @@ def problems_in_document(document, label='the problems file') -> list:
         reply = row.get('author_reply')
         if reply is not None and not isinstance(reply, str):
             out.append(f'{where} holds an author_reply that is not text')
+        size = in_list({key: row.get(key) for key in PROBLEM_FIELDS})
+        if size > ROW_CHARACTERS:
+            out.append(f'{where} is {size} characters long and a checker can be handed '
+                       f'{ROW_CHARACTERS} at once: shorten it or split it in two')
     return out
 
 

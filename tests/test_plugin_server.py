@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 import pytest
-from manuscripts import COVERAGE, seal_converted
+from manuscripts import COVERAGE, read_findings, seal_converted
 
 from peerreviewagents import issues as issue_model
 from peerreviewagents import names
@@ -35,6 +35,7 @@ def read_whole_paper(token):
     for part in range(1, srv.paper_view.served(run.base) + 1):
         served = srv.read_paper(token, part=part)
         assert isinstance(served, str), served
+    read_findings(token)
     return token
 
 
@@ -597,7 +598,6 @@ def test_a_reviewer_sees_only_its_own_findings_and_the_editor_sees_all(tmp_path)
     assert [f['title'] for f in srv.list_findings(second)['findings']] == ['theirs']
     editor = srv.list_findings(claim('editor')['agent_token'])
     assert sorted(f['title'] for f in editor['findings']) == ['mine', 'theirs']
-    assert editor['order'] == 'randomised per run'
 
 
 def test_a_reviewer_is_never_told_which_other_slots_the_run_has(tmp_path):
@@ -1157,7 +1157,7 @@ def test_a_rebuttal_document_is_a_document_of_this_manuscript_or_nothing(tmp_pat
     assert any('no document named appendix-that-was-never-imported.md' in problem
                for problem in refused['problems']), refused
     assert any('paper.md' in problem for problem in refused['problems']), refused
-    assert not srv.list_findings(editor)['issues'], 'nothing was stored'
+    assert not srv.list_issues(editor)['issues'], 'nothing was stored'
 
     # And it is the rebuttal's own field: an issue with nothing to rebut may
     # not carry it, exactly as it may not carry the quote or the line.
@@ -1165,7 +1165,7 @@ def test_a_rebuttal_document_is_a_document_of_this_manuscript_or_nothing(tmp_pat
     stray = srv.submit_issues(editor, [{**issue, 'severity': 'major',
                                         'rebuttal_quote': '', 'rebuttal_document': document}])
     assert any('rebuttal_document' in problem for problem in stray['problems']), stray
-    assert not srv.list_findings(editor)['issues'], 'nothing was stored'
+    assert not srv.list_issues(editor)['issues'], 'nothing was stored'
 
 
 def test_a_finished_run_writes_the_files_a_consumer_reads(tmp_path):
@@ -1574,8 +1574,8 @@ def test_the_tool_list_is_the_one_the_agents_are_allowed_to_call(tmp_path):
     names = {tool.__name__ for tool in srv.TOOLS}
     assert names >= set(srv.PAPER_TOOLS)
     assert {'ingest', 'claim_agent', 'reissue_claim_code', 'submit_finding', 'submit_report',
-            'list_findings', 'submit_issues', 'submit_editor', 'write_review', 'mark_blocked',
-            'run_status'} <= names
+            'list_findings', 'list_issues', 'submit_issues', 'submit_editor', 'write_review',
+            'mark_blocked', 'run_status'} <= names
     assert {'resolve_citations', *srv.LEDGER_TOOLS} <= names
     assert set(srv.READER_TOOLS) <= names
     # The fallback seal is the recorder's and is deliberately not one of the
@@ -1586,4 +1586,4 @@ def test_the_tool_list_is_the_one_the_agents_are_allowed_to_call(tmp_path):
     # The fix check's three: the queue, the verdict and the one call that
     # writes the check. Its slots hold the first two and the recorder the last.
     assert {*srv.FIX_TOOLS, 'write_fix_check'} <= names
-    assert len(srv.TOOLS) == len(names) == 47
+    assert len(srv.TOOLS) == len(names) == 48
