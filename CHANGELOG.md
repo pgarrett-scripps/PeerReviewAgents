@@ -15,10 +15,11 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   ask again.** Different indexes are asked at the same time, and each one within
   its own published limits: one Crossref request at a time, its searches a
   second apart. The limits hold for the whole process, so a reviewer's own
-  lookups count too. A reference that got no answer is asked for again after 15
-  seconds, or the host's own `Retry-After` up to 30, twice at most, and is then
-  recorded as could not be checked with the reason. A 33-reference list that
-  took 496 seconds took 126, with the same answers.
+  lookups count too, and go ahead of the references still queued. A reference
+  that got no answer is asked for again after 15 seconds, or the host's own
+  `Retry-After` up to 30, twice at most, and is then recorded as could not be
+  checked with the reason. A 33-reference list that took 496 seconds took 126,
+  with the same answers.
 - **One `resolve_citations` call does the whole list.** Its `limit` argument is
   gone, and so are `retry_after` and `retry_wait` from its answer and the
   `PEERREVIEW_RUN_DEADLINE` variable that bounded the old wait. `remaining` is

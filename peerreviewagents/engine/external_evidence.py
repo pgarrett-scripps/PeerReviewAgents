@@ -72,14 +72,14 @@ def retry_after(headers):
 
 
 def retrieve(url, opener=None, headers=None, timeout=20, limit=RESPONSE_LIMIT,
-             error_body=False, turn=None):
+             error_body=False, turn=None, background=False):
     """One allowlisted HTTPS GET as a status and, when it worked, raw bytes.
 
     Every request waits its turn at the host's gate first, whoever is asking:
     see :mod:`peerreviewagents.engine.host_gates`. ``turn`` is called when it
     comes, just before the request is sent. An answer it returns is given back
     and nothing is sent, which is how a caller changes its mind about a request
-    that stood in the queue.
+    that stood in the queue. ``background`` lets every other request go first.
 
     The transport only: no cache, no budget, no parsing. Shared by the agents'
     rationed :class:`SourceClient` and by the citation ledger, which resolves
@@ -99,7 +99,7 @@ def retrieve(url, opener=None, headers=None, timeout=20, limit=RESPONSE_LIMIT,
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, **(headers or {})})
     # An injected opener is not the network, so it keeps the limit on how many
     # run at once and is not made to wait between them.
-    with GATES.slot(url, spaced=opener is None):
+    with GATES.slot(url, spaced=opener is None, background=background):
         refused = turn() if turn else None
         if refused:
             return refused

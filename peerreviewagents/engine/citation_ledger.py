@@ -1917,7 +1917,7 @@ class Lookups:
         if self.count() >= self.limit:
             return {'status': 'budget_exhausted', 'source_url': url}
         answer = retrieve(url, opener=self.opener, headers=HEADERS, timeout=self.timeout,
-                          error_body=error_body, turn=turn)
+                          error_body=error_body, turn=turn, background=True)
         if place is None:
             return answer
         self._settle(place, answer['status'])

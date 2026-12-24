@@ -214,6 +214,103 @@ def test_a_request_that_fails_gives_its_place_back():
         pass
 
 
+# -- a reviewer's lookup goes first -----------------------------------------
+
+
+def until(true, seconds=10):
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, 'it never happened'
+        time.sleep(0.005)
+
+
+def test_a_reviewer_s_lookup_is_the_next_one_sent(tmp_path):
+    """The reference lane holds Crossref's one place, with a queue behind it."""
+    release = threading.Event()
+    net = SlowNet(delay=lambda url: 0 if release.wait(20) else 0,
+                  answer=lambda url: {'message': {}} if url.endswith('/asked') else
+                  SlowNet.found(url))
+    ledger, client = ledger_of(tmp_path), lookups(tmp_path, net)
+    lane = threading.Thread(target=cl.resolve, args=(ledger, client),
+                            kwargs={'sleep': lambda seconds: None})
+    reviewer = ev.SourceClient(tmp_path / 'state', tmp_path / 'cache', opener=net)
+    answers = []
+    asking = threading.Thread(target=lambda: answers.append(reviewer.fetch(CROSSREF + 'asked')))
+    lane.start()
+    try:
+        until(lambda: net.urls)
+        time.sleep(0.2)  # the other workers reach the gate
+        asking.start()
+        until(lambda: hg.GATES._hosts['api.crossref.org'].ahead == 1)
+        assert len(net.urls) == 1, 'nothing gets past the request in flight'
+    finally:
+        release.set()
+        lane.join(30)
+    asking.join(30)
+    sent = net.sent('api.crossref.org')
+    assert sent[1] == CROSSREF + 'asked'
+    assert len(sent) > cl.RESOLVE_WORKERS and net.most['api.crossref.org'] == 1
+    assert answers[0]['status'] == 'ok'
+
+
+def test_the_limits_hold_for_both_kinds_together():
+    net = SlowNet(answer=lambda url: {})
+    at_once([lambda index=index, base=base: ev.retrieve(base + str(index), opener=net,
+                                                        background=index % 2 == 0)
+             for index in range(12) for base in (CROSSREF, EUROPE_PMC)])
+    assert len(net.urls) == 24
+    assert net.most['api.crossref.org'] == 1
+    assert net.most['www.ebi.ac.uk'] == hg.RULES['www.ebi.ac.uk'].concurrency
+
+
+def test_a_search_waiting_out_its_gap_lets_only_the_reviewer_in_next():
+    """The clock moves only when the holder of the one place sleeps out the gap."""
+    clock, starts = Clock(), []
+    asleep, wake = threading.Event(), threading.Event()
+
+    def sleep(seconds):
+        asleep.set()
+        assert wake.wait(20)
+        clock.sleep(seconds)
+
+    gates = hg.Gates(clock=clock, sleep=sleep)
+
+    def search(name, background):
+        with gates.slot('https://api.crossref.org/works?query=' + name, background=background):
+            starts.append((name, clock.now))
+
+    search('first', True)
+    threads = [threading.Thread(target=search, args=('lane', True)) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    assert asleep.wait(10)
+    threads.append(threading.Thread(target=search, args=('reviewer', False)))
+    threads[-1].start()
+    until(lambda: gates._hosts['api.crossref.org'].ahead == 1)
+    wake.set()
+    for thread in threads:
+        thread.join(30)
+    assert [name for name, _ in starts] == ['first', 'lane', 'reviewer'] + ['lane'] * 5
+    times = [at for _, at in starts]
+    assert [round(later - earlier, 3) for earlier, later in zip(times, times[1:])] == [
+        hg.CROSSREF_SEARCH.gap] * 7
+
+
+def test_a_reviewer_s_lookup_that_fails_gives_its_place_back():
+    def fail(request, timeout=None):
+        raise OSError('dropped')
+
+    assert ev.retrieve(CROSSREF + '1', opener=fail)['status'] == 'unavailable'
+    gates = hg.Gates()
+    with pytest.raises(RuntimeError), gates.slot(CROSSREF + '1', spaced=False):
+        raise RuntimeError('the request failed')
+    assert gates._hosts['api.crossref.org'] == hg._Host(free=1, ahead=0)
+    net = SlowNet(answer=lambda url: {})
+    # In a thread, so that a place never given back fails rather than hangs.
+    assert at_once([lambda: ev.retrieve(CROSSREF + '2', opener=net,
+                                        background=True)])[0]['status'] == 'ok'
+
+
 # -- the allowance and the receipts -----------------------------------------
 
 

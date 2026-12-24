@@ -73,6 +73,14 @@ def rule_for(url):
     return RULES.get(host, DEFAULT), host
 
 
+@dataclasses.dataclass
+class _Host:
+    """``free`` places, and how many requests wait ``ahead`` of the background."""
+
+    free: int
+    ahead: int = 0
+
+
 class Gates:
     """The gates themselves: one per host, made the first time it is asked.
 
@@ -82,30 +90,53 @@ class Gates:
 
     def __init__(self, clock=time.monotonic, sleep=time.sleep):
         self.clock, self.sleep = clock, sleep
-        self._lock = threading.Lock()
-        self._slots, self._next = {}, {}
+        self._changed = threading.Condition()
+        self._hosts, self._next = {}, {}
 
     @contextlib.contextmanager
-    def slot(self, url, spaced=True):
+    def slot(self, url, spaced=True, background=False):
         """Hold one of the host's places for the length of one request.
+
+        ``background`` is for the reference lane, which has a whole list to get
+        through: it takes a place only while nobody else is waiting for one. A
+        reviewer's lookup runs on the server's event loop and stops every agent
+        while it waits, so it goes ahead of every reference lookup still in the
+        queue. It waits for a request already in flight and for the gap, both
+        of which hold for the two kinds together.
 
         ``spaced=False`` keeps the concurrency and drops the gap. It is for a
         request that never leaves this machine — canned answers, a test's
         transport — where there is no host to be polite to.
         """
         rule, queue = rule_for(url)
-        host = urllib.parse.urlsplit(url).hostname or ''
-        with self._lock:
-            places = self._slots.setdefault(host, threading.BoundedSemaphore(rule.concurrency))
-        with places:
+        name = urllib.parse.urlsplit(url).hostname or ''
+        with self._changed:
+            host = self._hosts.setdefault(name, _Host(free=rule.concurrency))
+            if background:
+                self._changed.wait_for(lambda: host.free and not host.ahead)
+            else:
+                host.ahead += 1
+                try:
+                    self._changed.wait_for(lambda: host.free)
+                finally:
+                    host.ahead -= 1
+                    # A background request may have been held back only by this
+                    # one, with a place still free.
+                    self._changed.notify_all()
+            host.free -= 1
+        try:
             if spaced:
-                with self._lock:
+                with self._changed:
                     at = self.clock()
                     start = max(at, self._next.get(queue, at))
                     self._next[queue] = start + rule.gap
                 if start > at:
                     self.sleep(start - at)
             yield
+        finally:
+            with self._changed:
+                host.free += 1
+                self._changed.notify_all()
 
 
 #: The process's gates. One address, one set.
