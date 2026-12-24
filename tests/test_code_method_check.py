@@ -46,7 +46,7 @@ import re
 from pathlib import Path
 
 import pytest
-from manuscripts import seal_converted
+from manuscripts import COVERAGE, seal_converted
 
 from peerreviewagents import read_run
 from peerreviewagents.engine.run_report import report_blocks
@@ -225,7 +225,7 @@ def close_every_stage(run, done=()):
         if slot in done or slot == 'editor':
             continue
         closed = srv.submit_report(claim(slot), 'Nothing further.', none_found=True,
-                                   model=run.models.get(slot),
+                                   coverage=COVERAGE,
                                    **({'report_markdown': '# Nothing further.'}
                                       if slot.startswith('spec-') else {}))
         assert closed.get('closed'), closed
@@ -245,8 +245,7 @@ def write_the_review(run, editor, issues, done=()):
         escalation_rulings=[],
         limitations=['The raw measurements were not available to the panel.'])
     assert accepted.get('accepted'), accepted
-    assert srv.submit_report(editor, 'The pooled review is above.',
-                             model=run.models.get('editor')).get('closed')
+    assert srv.submit_report(editor, 'The pooled review is above.').get('closed')
     written = srv.write_review(claim('recorder'))
     assert written['status'] == 'complete', written
     return written
@@ -279,7 +278,7 @@ def test_the_bootstrap_finding_is_contradicted_by_the_code_and_shown_as_thrown_o
     line, quote = quote_pool(run, 3)[2]
     stands = plain_finding(run, reviewer, line, quote)
     assert srv.submit_report(reviewer, 'Two findings, one of them arithmetic.',
-                             model=run.models.get('core-1')).get('closed')
+                             coverage=COVERAGE).get('closed')
 
     # The check runs on the code lane's model, because it is that lane again
     # with the findings in front of it instead of the paper.
@@ -308,8 +307,7 @@ def test_the_bootstrap_finding_is_contradicted_by_the_code_and_shown_as_thrown_o
     assert len(answered['code_evidence']['sha256']) == 64
     assert 'out of the issues' in answered['effect']
     assert answered['claims_left'] == 0
-    assert srv.submit_report(checker, 'One claim checked, one contradicted.',
-                             model=run.models.get(srv.CHECK_TRACK)).get('closed')
+    assert srv.submit_report(checker, 'One claim checked, one contradicted.').get('closed')
 
     # The editor is not asked to be careful about it: it is not in the pool it
     # groups, and it is named as contradicted rather than silently absent.
@@ -399,10 +397,9 @@ def test_a_marked_method_the_code_confirms_keeps_its_place_and_carries_the_quote
                                           'the finding describes what it does.')
     assert answered['stored'] is True and answered['verdict'] == 'confirmed'
     assert 'The finding stands' in answered['effect']
-    assert srv.submit_report(checker, 'One claim checked and confirmed.',
-                             model=run.models.get(srv.CHECK_TRACK)).get('closed')
+    assert srv.submit_report(checker, 'One claim checked and confirmed.').get('closed')
     assert srv.submit_report(reviewer, 'One finding.',
-                             model=run.models.get('core-1')).get('closed')
+                             coverage=COVERAGE).get('closed')
 
     editor = claim('editor')
     listed = srv.list_findings(editor)
@@ -443,7 +440,7 @@ def test_a_claim_the_code_does_not_settle_leaves_the_finding_exactly_as_filed(
         severity='moderate', assumed_method='that records with no score were dropped silently')
     uid = stored['finding_uid']
     assert srv.submit_report(reviewer, 'One finding.',
-                             model=run.models.get('core-1')).get('closed')
+                             coverage=COVERAGE).get('closed')
 
     checker = claim(srv.CHECK_TRACK)
     assert srv.method_claims(checker)['count'] == 1
@@ -457,8 +454,7 @@ def test_a_claim_the_code_does_not_settle_leaves_the_finding_exactly_as_filed(
     assert answered['code_evidence'] is None
     assert len(answered['searches']) == 3
     assert 'stands as its reviewer filed it' in answered['effect']
-    assert srv.submit_report(checker, 'One claim, not settled by the code.',
-                             model=run.models.get(srv.CHECK_TRACK)).get('closed')
+    assert srv.submit_report(checker, 'One claim, not settled by the code.').get('closed')
 
     editor = claim('editor')
     assert srv.list_findings(editor)['contradicted_by_code'] == []
@@ -557,7 +553,7 @@ def test_the_queue_is_capped_and_says_what_it_left_alone(tmp_path, code_folder):
         uids.append(stored['finding_uid'])
     assert len(uids) == srv.MAX_CODE_CHECKS + 3
     assert srv.submit_report(reviewer, 'Many method claims.',
-                             model=run.models.get('core-1')).get('closed')
+                             coverage=COVERAGE).get('closed')
 
     checker = claim(srv.CHECK_TRACK)
     queued = srv.method_claims(checker)
@@ -578,8 +574,7 @@ def test_the_queue_is_capped_and_says_what_it_left_alone(tmp_path, code_folder):
     # The cut is over every qualifying finding, answered or not, so a retry of
     # the slot is handed what is still unanswered rather than a fresh twelve.
     assert answered['over_cap'] == 3
-    assert srv.submit_report(checker, 'Twelve claims, one answered.',
-                             model=run.models.get(srv.CHECK_TRACK)).get('closed')
+    assert srv.submit_report(checker, 'Twelve claims, one answered.').get('closed')
 
     progress = run.code_check_counts()
     # Eleven of the twelve queued claims went unanswered, which is not the same
@@ -640,7 +635,7 @@ def test_a_run_given_no_code_plans_no_check_and_is_the_review_it_always_was(tmp_
                              assumed_method='that the mean is over resolved papers only',
                              )['finding_uid']
     assert srv.submit_report(reviewer, 'One finding.',
-                             model=run.models.get('core-1')).get('closed')
+                             coverage=COVERAGE).get('closed')
     run.write_progress()
     progress = json.loads((run.review / 'progress.json').read_text(encoding='utf-8'))
     assert progress['code_check'] is None
@@ -683,7 +678,7 @@ def test_the_run_reading_carries_the_check_and_a_thrown_out_only_review_is_finis
     reviewer = claim('core-1')
     guessed = the_real_finding(run, reviewer)
     assert srv.submit_report(reviewer, 'One finding, and it is arithmetic.',
-                             model=run.models.get('core-1')).get('closed')
+                             coverage=COVERAGE).get('closed')
 
     checker = claim(srv.CHECK_TRACK)
     answered = srv.submit_code_check(
@@ -691,8 +686,7 @@ def test_the_run_reading_carries_the_check_and_a_thrown_out_only_review_is_finis
         note='The bootstrap resamples all eight assigned papers and averages whichever of them '
              'have a score, so a mean of a third is one of the values it can take.')
     assert answered['stored'] is True and answered['verdict'] == 'contradicted'
-    assert srv.submit_report(checker, 'One claim checked, one contradicted.',
-                             model=run.models.get(srv.CHECK_TRACK)).get('closed')
+    assert srv.submit_report(checker, 'One claim checked, one contradicted.').get('closed')
 
     # Nothing is left for the editor to group: the one finding is out of the
     # pool, so it closes the review with no issue in it.
@@ -710,8 +704,7 @@ def test_the_run_reading_carries_the_check_and_a_thrown_out_only_review_is_finis
         escalation_rulings=[],
         limitations=['Only the two analysis scripts in the snapshot were read.'])
     assert accepted.get('accepted'), accepted
-    assert srv.submit_report(editor, 'No issue survives the code check.',
-                             model=run.models.get('editor')).get('closed')
+    assert srv.submit_report(editor, 'No issue survives the code check.').get('closed')
     written = srv.write_review(claim('recorder'))
     assert written['status'] == 'complete-without-findings', written
 

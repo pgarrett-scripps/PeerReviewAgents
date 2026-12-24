@@ -26,7 +26,7 @@ import json
 from pathlib import Path
 
 import pytest
-from manuscripts import seal_converted
+from manuscripts import COVERAGE, seal_converted
 
 from peerreviewagents import issues as issue_model
 from peerreviewagents.plugin import server as srv
@@ -128,13 +128,13 @@ def submit_the_ledger(run, escalate=2):
             escalated += 1 if rising else 0
             uids.append(stored['finding_uid'])
         closed = srv.submit_report(token, 'What I checked and what I raised.',
-                                   model=run.models.get(slot))
+                                   coverage=COVERAGE)
         assert closed.get('closed'), closed
     for track in srv.SPECIALIST_TRACKS:
         if track == 'stats':
             continue
         closed = srv.submit_report(token_for(f'spec-{track}'), 'Nothing further.',
-                                   none_found=True, model=run.models.get(f'spec-{track}'))
+                                   none_found=True)
         assert closed.get('closed'), closed
     assert len(uids) == LEDGER, len(uids)
     return uids
@@ -227,8 +227,7 @@ def test_sixty_findings_reach_the_review_in_batches_of_issues(tmp_path):
         20, 14, 6)
     assert accepted['escalated_ruled'] == 2
 
-    closed = srv.submit_report(editor, 'The pooled review is above.',
-                               model=run.models.get('editor'))
+    closed = srv.submit_report(editor, 'The pooled review is above.')
     assert closed.get('closed'), closed
     written = srv.write_review(token_for('recorder'))
     assert written['status'] == 'complete', written
@@ -338,7 +337,7 @@ def test_a_run_whose_editor_never_closed_says_why_and_keeps_the_trace(tmp_path):
     # The editor cannot close its stage on the way out either: a report filed
     # before an accepted submit_editor used to be accepted, and the stage then
     # read as done over a review nobody had submitted.
-    giving_up = srv.submit_report(editor, 'I ran out of room.', model=run.models.get('editor'))
+    giving_up = srv.submit_report(editor, 'I ran out of room.')
     assert 'submit_editor has not accepted a review yet' in giving_up['request_rejected']
 
     blocked = srv.write_review(token_for('recorder'))

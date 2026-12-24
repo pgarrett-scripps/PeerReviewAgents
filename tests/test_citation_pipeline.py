@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 import anyio
 import mcp.types as mcp_types
 import pytest
+from manuscripts import COVERAGE
 from mcp.shared.exceptions import McpError
 from mcp.shared.memory import create_connected_server_and_client_session
 
@@ -258,7 +259,7 @@ def judged(tmp_path, verdict='supports', index=None):
     """A run resolved and judged by one worker, with the rows it was handed."""
     resolved_run(tmp_path, index=index)
     token = token_for('cite-1')
-    claimed = srv.claim_citation_batch(token, size=10, model='claude-haiku-5-5')
+    claimed = srv.claim_citation_batch(token, size=10)
     assert claimed['rows'], claimed
     stored = []
     for row in claimed['rows']:
@@ -382,7 +383,6 @@ def test_a_reference_neither_index_lists_is_not_located_and_still_a_row_to_re_ch
                                 severity='minor')
     assert 'finding_uid' in stored, stored
     assert srv.submit_report(token, 'One reference could not be located.',
-                             model='claude-sonnet-5-5',
                              report_markdown='# citations audit')['closed']
     finish(run)
     reading = read_run(run.review)
@@ -1064,7 +1064,7 @@ def test_a_ledger_that_cannot_be_read_is_reported_and_never_read_as_clean(tmp_pa
 
 
 def test_a_worker_claims_its_own_batch_and_is_recorded_as_the_model_seen(tmp_path):
-    """What a worker says it is running is not recorded; what the runner saw is."""
+    """The model on a worker's row is the one the runner saw, and nothing else."""
     token, claimed, stored = judged(tmp_path)
     run = srv.current()
     assert claimed['slot'] == 'cite-1'
@@ -1079,7 +1079,7 @@ def test_a_worker_claims_its_own_batch_and_is_recorded_as_the_model_seen(tmp_pat
     protocol = json.loads((run.review / 'protocol.json').read_text(encoding='utf-8'))
     row = protocol['agents']['cite-1']
     assert row['assigned_model'] == model_plan.DEFAULT_CITATION_WORKER_MODEL
-    assert row['model'] is None, 'the worker said so, and nothing saw it'
+    assert row['model'] is None, 'it was planned, and nothing has seen it run'
     assert row['role'] == 'citation-worker'
     srv.observed_model('cite-1', 'claude-haiku-5-5')
     protocol = json.loads((run.review / 'protocol.json').read_text(encoding='utf-8'))
@@ -1133,7 +1133,7 @@ def test_a_worker_out_of_allowance_hands_its_unjudged_rows_back(tmp_path):
     """
     resolved_run(tmp_path)
     token = token_for('cite-1')
-    claimed = srv.claim_citation_batch(token, size=10, model='claude-haiku-5-5')
+    claimed = srv.claim_citation_batch(token, size=10)
     assert len(claimed['rows']) == 3
     run = srv.current()
     agent = run.agent_for(token)
@@ -1144,7 +1144,7 @@ def test_a_worker_out_of_allowance_hands_its_unjudged_rows_back(tmp_path):
     assert spent['rows_released'] == 3
 
     # Another worker is handed them at once, without waiting out a timeout.
-    second = srv.claim_citation_batch(token_for('cite-2'), size=10, model='claude-haiku-5-5')
+    second = srv.claim_citation_batch(token_for('cite-2'), size=10)
     assert {row['row_id'] for row in second['rows']} == {row['row_id']
                                                          for row in claimed['rows']}
     assert srv.current().citation_counts()['uses_unjudged'] == 3
@@ -1240,7 +1240,7 @@ def test_the_clean_verdicts_are_readable_too_so_nobody_waves_a_list_through(tmp_
 # -- what the run reports, and what it costs --------------------------------
 
 
-def close_every_stage(run, model=None):
+def close_every_stage(run):
     """Every stage reported and the editor closed: the run, up to the write.
 
     Apart from :func:`finish`, this is what a test that has something to do
@@ -1252,7 +1252,7 @@ def close_every_stage(run, model=None):
         if slot == 'editor' or (agent is not None and agent.report):
             continue
         assert srv.submit_report(token_for(slot), 'Nothing further.', none_found=True,
-                                 model=model or run.models.get(slot)).get('closed')
+                                 coverage=COVERAGE).get('closed')
     if 'editor' in run.required:
         editor = token_for('editor')
         pooled = run.pooled()
@@ -1272,22 +1272,17 @@ def close_every_stage(run, model=None):
             strength_of_evidence='Thin, and not contradicted.',
             verdict_reasoning='No row in the citation table survived a second look.')
         assert accepted['accepted'] is True, accepted
-        assert srv.submit_report(editor, 'Nothing further.',
-                                 model=model or run.models.get('editor')).get('closed')
+        assert srv.submit_report(editor, 'Nothing further.').get('closed')
 
 
-def finish(run, model=None):
+def finish(run):
     """Close every stage and publish: nobody confirmed anything, which is a run.
-
-    ``model`` is what every slot reports running; ``None`` means each slot
-    reports the model it was assigned, which is the run that ran its own arm
-    and the only one whose ``publishable`` is about anything else.
 
     The citation workers are deliberately not in this loop. They are not stages
     of the review and none of them has to report for the review to be written —
     which is the whole reason they can be fanned out over a long reference list.
     """
-    close_every_stage(run, model)
+    close_every_stage(run)
     written = srv.write_review(token_for('recorder'))
     assert written['status'] in names.COMPLETE_STATUSES, written
     return written
@@ -1342,8 +1337,7 @@ def test_a_worker_that_ran_another_model_withholds_the_review_like_any_slot(tmp_
     """A substituted worker is a run that did not run its plan, as any slot's is."""
     resolved_run(tmp_path)
     token = token_for('cite-1')
-    claimed = srv.claim_citation_batch(token, size=10,
-                                       model=model_plan.DEFAULT_CITATION_WORKER_MODEL)
+    claimed = srv.claim_citation_batch(token, size=10)
     assert claimed['rows'], claimed
     for row in claimed['rows']:
         passage = row['source_text'].split('\n', 1)[1].split('. ')[0] + '.'
@@ -1424,7 +1418,7 @@ def test_the_ledger_of_a_written_review_takes_no_claim_and_no_verdict(tmp_path):
     finish(run)
     before = folder_digests(run.root)
 
-    again = srv.claim_citation_batch(token, size=10, model='claude-haiku-5-5')
+    again = srv.claim_citation_batch(token, size=10)
     stored = srv.submit_citation_verdict(token, claimed['rows'][0]['row_id'], 'contradicts',
                                          passage=ABSTRACT.split('. ')[0] + '.')
 
@@ -1585,7 +1579,7 @@ def test_no_registered_tool_writes_in_a_complete_folder(tmp_path):
             reviewer, title='A late reading', line=1, quote=quote,
             comment='Raised after the review was written.', severity='minor'),
         'submit_report': lambda: srv.submit_report(reviewer, 'A second report.',
-                                                   model=run.models.get('core-1')),
+                                                   coverage=COVERAGE),
         'list_findings': lambda: srv.list_findings(editor),
         'submit_issues': lambda: srv.submit_issues(
             editor, retire=['The reference list does not hold up']),
@@ -1621,8 +1615,7 @@ def test_no_registered_tool_writes_in_a_complete_folder(tmp_path):
         'submit_code_check': lambda: srv.submit_code_check(reviewer, 'whatever-uid', 'confirmed'),
         'resolve_citations': lambda: resolving(key, limit=0),
         'citation_rows': lambda: srv.citation_rows(token_for('spec-citations'), 'counts'),
-        'claim_citation_batch': lambda: srv.claim_citation_batch(worker, size=10,
-                                                                 model='claude-haiku-5-5'),
+        'claim_citation_batch': lambda: srv.claim_citation_batch(worker, size=10),
         'submit_citation_verdict': lambda: srv.submit_citation_verdict(
             worker, row_id, 'contradicts', passage=ABSTRACT.split('. ')[0] + '.'),
         # The fix check's three. This run is a review, so it holds no problems

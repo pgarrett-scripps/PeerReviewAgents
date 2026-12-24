@@ -464,8 +464,9 @@ def review_prompt(slot, code, mark=''):
         'You are reviewing a manuscript that has already been ingested into this run.'
         f' Call claim_agent with slot="{slot}" and claim_code="{code}" first: it returns'
         ' your token, the paper outline and the domain guidance. The code is yours alone and'
-        ' works once, so do not claim any other slot. Then read what you need and submit the'
-        ' findings you would defend, or none. Close with submit_report.'
+        ' works once, so do not claim any other slot. Then read what you need and submit'
+        ' every distinct problem you would defend, or none. Close with submit_report, passing'
+        ' coverage for all six areas.'
         + mark
     )
 
@@ -542,8 +543,13 @@ def reclose_prompt(slot, code):
         f' with slot="{slot}" and claim_code="{code}" first, then read what the slot'
         ' already holds with list_findings. Store nothing new. Close the stage with submit_report:'
         ' a summary of the findings that are there and the limitations you would state beside'
-        ' them. Do not pass none_found — the slot has findings in it. If submit_report refuses,'
-        ' report the refusal text verbatim in the summary rather than closing.'
+        ' them. Do not pass none_found — the slot has findings in it.'
+        + (' Pass coverage with a row for each of the six areas: examined only where you can quote'
+           ' the passage, unresolved where you cannot tell what was covered. If submit_report'
+           ' names rows to fix, fix them and call it again.'
+           if agent_for(slot) == 'core-reviewer' else '')
+        + ' If submit_report still refuses, report the refusal text verbatim in the summary'
+        ' rather than closing.'
     )
 
 
@@ -553,7 +559,7 @@ def revision_prompt(code):
         'You reviewed this manuscript as core-1. Claim slot="revision-1" with claim_code="'
         f'{code}" and revise your own work: list_findings shows what you stored. Withdraw'
         ' nothing, but add what a second pass finds and sharpen what you now see differently.'
-        ' Close with submit_report.'
+        ' Close with submit_report, passing coverage for all six areas.'
     )
 
 

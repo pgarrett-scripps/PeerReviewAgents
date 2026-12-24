@@ -70,4 +70,5 @@ disagreed, what the population was.
 Claim another batch when you finish one. Stop when a claim comes back with no
 rows, or when `calls_left` reaches zero. Then report, in one short structured
 answer: how many verdicts were stored, how many batches you claimed, how many
-the server refused, and the last `uses_unjudged` you were told. Your final message is read by a script, not a person.
+the server refused, and the last `uses_unjudged` you were told. Your final
+message is read by a script, not a person.

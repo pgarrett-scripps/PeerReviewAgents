@@ -1329,8 +1329,7 @@ def test_a_minor_issue_cannot_bury_a_code_checked_finding_without_a_rebuttal(tmp
                                 quote=quote, comment='...', severity='major', **code_evidence())
     assert stored['basis'] == 'code-checked'
     assert srv.submit_report(token, 'One disagreement with the code.',
-                             report_markdown='# The code\n\nOne disagreement.',
-                             model='claude-sonnet-5-5').get('closed')
+                             report_markdown='# The code\n\nOne disagreement.').get('closed')
 
     editor = claim('editor')['agent_token']
     issue = {'name': 'The threshold is a detail', 'severity': 'minor',

@@ -18,7 +18,7 @@ from pathlib import Path
 from .. import issues as issue_model
 from ..names import RUN_DIRECTORY
 from ..plugin import models as model_plan
-from . import citation_ledger, code_source, paper_base
+from . import citation_ledger, code_source, coverage, paper_base
 from .storage import read, relative_name
 from .usage import agent_rows, observed_usage, runtime_usage
 
@@ -560,7 +560,21 @@ def _review(heading, review):
         blocks += _finding(number, finding)
     if review.get('limitations'):
         blocks += [('heading3', 'Limitations'), ('bullets', [str(item) for item in review['limitations']])]
-    return blocks
+    return blocks + _coverage_blocks(review.get('coverage'))
+
+
+def _coverage_blocks(rows):
+    """The areas a reviewer says it covered, or nothing where none were recorded.
+
+    The quotes stay in the reviewer's ``report.json``: here a line number is
+    enough to find each one.
+    """
+    if not rows:
+        return []
+    table = [[row['area'], row['status'].replace('_', ' '), row['reason'],
+              ', '.join(_location(place) for place in row['evidence'])] for row in rows]
+    return [('heading3', 'What this reviewer says it covered'), ('paragraph', coverage.NOTICE),
+            ('table', ['Area', 'Status', 'Reason', 'Quoted from'], table)]
 
 
 def _code_line(progress):

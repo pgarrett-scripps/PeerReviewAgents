@@ -1074,6 +1074,18 @@ not in the published set. Strip it yourself if you publish the folder whole.
 `REVIEW.md` is rendered from this file alone, and `peerreview report <run>`
 re-renders it from the file on disk. A folder with no `issues.json` renders "No
 review was produced", which is what a run whose editor never closed looks like.
+
+What each core reviewer says it covered is a table under that reviewer's part of
+`REVIEW.md`, and `coverage` in `reviewer-N/findings.json` and in that slot's
+`report.json`: six rows of `{area, status, reason, evidence}`, always in the
+order `claims`, `comparators`, `measurement`, `interventions`, `replication`,
+`consistency`. `status` is `examined`, `unresolved` or `not_applicable`, and
+each piece of `evidence` is `{document, line, end_line, quote}`, matched against
+the manuscript. It is the reviewer's own account and not proof that the paper
+passed, so a page that shows it says so too: the sentence to print is
+`peerreviewagents.engine.coverage.NOTICE`. A run written before this has no
+`coverage`, and its page has no table.
+
 Two cases are refused instead, with `REVIEW.md` left exactly as it is: a
 `schema_version` this release does not know, and a folder from an engine that
 wrote its review as `editor-package.json` with no `issues.json` beside it. Both
@@ -2146,7 +2158,7 @@ def reviewer(slot):
     slot.submit_finding(title='The abstract overstates the result',
                         line=line, quote=quote, severity='major',
                         comment='The sentence asserts more than the measurement shows.')
-    slot.submit_report('What I read and what I raised.')
+    slot.submit_report('What I read and what I raised.', coverage=slot.coverage())
 
 def editor(slot):
     found = slot.list_findings()['findings']
@@ -2190,8 +2202,11 @@ run = read_run(folder)                 # or review.read(), which is the same
   to get wrong, because a seat cannot call for another.
 - `slot.whole_paper()` serves the whole manuscript, `slot.line(n)` is line *n*
   as `read_paper` served it, `slot.anchor(i)` is an `(line, quote)` pair of a
-  passage that occurs once — which is what an anchored finding needs — and
-  `slot.pieces()`, `slot.outstanding()` and `slot.find(text)` are the reader's.
+  passage that occurs once — which is what an anchored finding needs —
+  `slot.coverage()` is a coverage record the server accepts, which a core
+  reviewer's `submit_report` is refused without and every other seat answers
+  `None` for, and `slot.pieces()`, `slot.outstanding()` and `slot.find(text)`
+  are the reader's.
   `slot.answers(tool)`, `slot.last(tool)` and `slot.count(tool)` are what the
   server answered this script, which is what a test asserts on afterwards
   through `review.slot(name)`.

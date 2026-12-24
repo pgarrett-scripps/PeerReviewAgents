@@ -111,4 +111,5 @@ sparingly; a reporting slip is not an escalation.
 
 Finish with `submit_report`, passing `report_markdown` with your audit as you
 would write it for the record: it becomes `audit_stats.md` in the run. Pass
-`none_found: true` if the statistics are sound. Your stage is not done until that call returns.
+`none_found: true` if the statistics are sound. Your stage is not done until
+that call returns.

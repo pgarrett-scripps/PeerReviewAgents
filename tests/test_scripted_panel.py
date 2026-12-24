@@ -24,6 +24,7 @@ import re
 from pathlib import Path
 
 import pytest
+from manuscripts import COVERAGE
 
 from peerreviewagents import names
 from peerreviewagents.engine import paper_base, paper_view
@@ -144,7 +145,7 @@ def review_with(tools, task, token):
                                  line=line, quote=quote, severity='major',
                                  comment='The sentence asserts more than the passage shows.')
     assert 'finding_uid' in stored, stored
-    closed = tools.submit_report(token, 'What I read and what I raised.', model=task.model)
+    closed = tools.submit_report(token, 'What I read and what I raised.', coverage=COVERAGE)
     return {'closed': bool(closed.get('closed')), 'findings_stored': 1,
             'finding_uid': stored['finding_uid'], 'model': task.model}
 
@@ -171,7 +172,7 @@ def editor(tools, task):
         strength_of_evidence='Partly supported; the main comparison is underpowered.',
         verdict_reasoning='The claim is plausible but the evidence shown is thin.')
     assert accepted.get('accepted'), accepted
-    closed = tools.submit_report(token, 'The pooled review is above.', model=task.model)
+    closed = tools.submit_report(token, 'The pooled review is above.')
     return {'accepted': True, 'closed': bool(closed.get('closed')),
             'issues': len(issues), 'required_changes': len(issues), 'suggestions': 0,
             'model': task.model}

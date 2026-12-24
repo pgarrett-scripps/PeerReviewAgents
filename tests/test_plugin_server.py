@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 import pytest
-from manuscripts import seal_converted
+from manuscripts import COVERAGE, seal_converted
 
 from peerreviewagents import issues as issue_model
 from peerreviewagents import names
@@ -135,6 +135,7 @@ def numeric_quote(run):
 
 
 def close(token, **kwargs):
+    kwargs.setdefault('coverage', COVERAGE)
     result = srv.submit_report(token, kwargs.pop('summary', 'Nothing further.'), **kwargs)
     assert result.get('closed'), result
     return result
@@ -560,13 +561,13 @@ def test_none_found_is_read_when_it_arrives_as_the_word_rather_than_the_boolean(
     """
     open_run(tmp_path, reviewers=3)
     said = srv.submit_report(token_for('core-1'), 'Nothing to raise.', none_found=' TRUE ',
-                             model='claude-sonnet-5-5')
+                             coverage=COVERAGE)
     assert said.get('closed'), said
     assert said['none_found'] is True, 'the word, read as the boolean it spells'
     assert srv.current().agents['core-1'].report['none_found'] is True
 
     other = srv.submit_report(token_for('core-2'), 'One for the editor.', none_found='false',
-                              model='claude-sonnet-5-5')
+                              coverage=COVERAGE)
     assert other.get('closed') and other['none_found'] is False
 
     # Only those two words. Anything else is the caller's to fix: reading
@@ -612,7 +613,7 @@ def test_a_reviewer_is_never_told_which_other_slots_the_run_has(tmp_path):
     srv.submit_finding(core, title='mine', line=line, quote=quote, comment='...',
                        severity='minor')
     listed = srv.list_findings(core)
-    closed = close(core, model='claude-sonnet-5-5')
+    closed = close(core)
     unknown = srv.claim_agent('core-9', 'guessed')['request_rejected']
     for text in (json.dumps(listed['ledger']), json.dumps(closed['ledger']), unknown):
         assert 'spec-' not in text, text
@@ -687,8 +688,8 @@ def test_agreement_between_two_reviewers_is_two_rows_the_editor_merges(tmp_path)
     second = srv.submit_finding(token_for('core-2'), title='Same worry', line=line,
                                 quote=quote, comment='...', severity='major')
     assert first['finding_uid'] != second['finding_uid'], 'two reviewers, two rows'
-    close(run.agents['core-1'].token, model='claude-sonnet-5-5')
-    close(run.agents['core-2'].token, model='claude-sonnet-5-5')
+    close(run.agents['core-1'].token)
+    close(run.agents['core-2'].token)
     editor = token_for('editor')
     stored = srv.submit_issues(editor, [{
         'name': 'Both reviewers read the same sentence as unsupported',
@@ -704,7 +705,7 @@ def test_agreement_between_two_reviewers_is_two_rows_the_editor_merges(tmp_path)
         strength_of_evidence='Partly supported.',
         verdict_reasoning='One weakness, raised twice.')
     assert accepted['accepted'] is True, accepted
-    close(editor, model='claude-sonnet-5-5')
+    close(editor)
     assert srv.write_review(token_for('recorder'))['status'] == 'complete'
     document = json.loads((run.review / 'issues.json').read_text(encoding='utf-8'))
     assert len(document['issues']) == 1, 'one issue, raised by two reviewers'
@@ -752,8 +753,7 @@ def two_track_run(tmp_path, reviewers=2, model=None, unclosed=(), **opened):
 
     ``model`` is what every stage was *seen* running, the plan when left out,
     and anything in ``opened`` goes to ``ingest`` — which is how a test asks for
-    a run whose plan and whose sessions disagree. Every stage also claims to be
-    a model it is not, which nothing may record. A core slot named in
+    a run whose plan and whose sessions disagree. A core slot named in
     ``unclosed`` stores its finding and never calls ``submit_report``, which is
     the shape SPOT 0.9.0's dark-kinome run ended in.
     """
@@ -767,7 +767,7 @@ def two_track_run(tmp_path, reviewers=2, model=None, unclosed=(), **opened):
                                     quote=quote, comment='...', severity='major')
         uids[f'core-{index}'] = stored['finding_uid']
         if f'core-{index}' not in unclosed:
-            close(token, model='claude-says-so-9')
+            close(token)
             ran(run, f'core-{index}', model)
     for position, track in enumerate(srv.SPECIALIST_TRACKS):
         token = claim(f'spec-{track}')['agent_token']
@@ -777,9 +777,9 @@ def two_track_run(tmp_path, reviewers=2, model=None, unclosed=(), **opened):
                                         quote=quote, comment='...', severity='moderate',
                                         escalate=True)
             uids['spec-stats'] = stored['finding_uid']
-            close(token, model='claude-says-so-9', report_markdown='# what I checked')
+            close(token, report_markdown='# what I checked')
         else:
-            close(token, none_found=True, model='claude-says-so-9')
+            close(token, none_found=True)
         ran(run, f'spec-{track}', model)
     return run, uids
 
@@ -853,7 +853,7 @@ def test_a_stage_that_delivered_findings_without_a_report_is_a_gap_not_a_blocked
     run, uids = two_track_run(tmp_path, unclosed=('core-1',))
     editor, accepted = accept_editor(run, uids)
     assert accepted['accepted'] is True, accepted
-    close(editor, model='claude-sonnet-5-5')
+    close(editor)
     written = srv.write_review(claim('recorder')['agent_token'])
     assert written['status'] == 'complete', written
     assert written['ledger']['missing'] == ['core-1']
@@ -919,7 +919,7 @@ def test_every_closure_is_on_disk_whether_it_was_taken_or_refused(tmp_path):
                        severity='major')
     assert 'request_rejected' in srv.submit_report(token, 'Nothing to report.', none_found=True)
     assert 'request_rejected' in srv.submit_report('not-a-token', 'Let me close something')
-    close(token, model='claude-sonnet-5-5')
+    close(token)
 
     rows = [json.loads(line) for line
             in (run.review / 'closures.jsonl').read_text(encoding='utf-8').splitlines()]
@@ -936,8 +936,7 @@ def test_write_review_refuses_without_an_accepted_editor_package(tmp_path):
     run, _ = two_track_run(tmp_path)
     # The editor cannot close its stage before its review is accepted either,
     # so the run reaches write_review with no package and no closure.
-    premature = srv.submit_report(claim('editor')['agent_token'], 'Nothing further.',
-                                  model='claude-sonnet-5-5')
+    premature = srv.submit_report(claim('editor')['agent_token'], 'Nothing further.')
     assert 'submit_editor has not accepted a review yet' in premature['request_rejected']
     refusal = srv.write_review(claim('recorder')['agent_token'])
     assert 'never submitted an accepted pooled review' in refusal['request_rejected']
@@ -1033,7 +1032,7 @@ def test_a_computed_finding_becomes_a_suggestion_only_over_an_anchored_rebuttal(
     stored = srv.submit_finding(token, title='Arithmetic', line=line, quote=quote,
                                 comment='...', severity='major', calculate_receipt=receipt)
     assert stored['basis'] == 'computed'
-    close(token, model='claude-sonnet-5-5')
+    close(token)
     # The arm has no editor slot, so the validator is exercised directly. The
     # slot appears after ingest minted the codes, so its code comes from the
     # recorder, which is where a code for a slot without one comes from.
@@ -1097,7 +1096,7 @@ def computed_run_with_a_supplement(tmp_path):
                                 comment='the parts do not sum to the total as printed',
                                 severity='major', calculate_receipt=receipt)
     assert stored['basis'] == 'computed', stored
-    close(token, model='claude-sonnet-5-5')
+    close(token)
     run.required = (*run.required, 'editor')
     return run, reclaim('editor'), stored['finding_uid']
 
@@ -1130,7 +1129,7 @@ def test_a_rebuttal_quoted_from_a_supplement_is_anchored_in_the_supplement(tmp_p
                                significance='Modest.', strength_of_evidence='Thin.',
                                verdict_reasoning='r')
     assert closed['accepted'] is True, closed
-    close(editor, model='claude-sonnet-5-5')
+    close(editor)
     srv.write_review(claim('recorder')['agent_token'])
 
     stored, = json.loads((run.review / 'issues.json').read_text(encoding='utf-8'))['issues']
@@ -1173,7 +1172,7 @@ def test_a_finished_run_writes_the_files_a_consumer_reads(tmp_path):
     run, uids = two_track_run(tmp_path)
     editor, accepted = accept_editor(run, uids)
     assert accepted['accepted'] is True, accepted
-    close(editor, model='claude-sonnet-5-5')
+    close(editor)
     written = srv.write_review(claim('recorder')['agent_token'])
     assert written['status'] == 'complete'
     assert written['findings_by_track'] == {'core': 2, 'stats': 1}
@@ -1303,8 +1302,7 @@ def test_a_slot_whose_session_named_no_model_is_unverified_and_still_publishable
     to withhold the review.
     """
     open_run(tmp_path, arm='single')
-    close(claim('core-1')['agent_token'], none_found=True,
-          model=model_plan.DEFAULT_REVIEWER_MODELS[0])
+    close(claim('core-1')['agent_token'], none_found=True)
     srv.write_review(claim('recorder')['agent_token'])
 
     reading = read_run(srv.current().review)
@@ -1331,8 +1329,7 @@ def test_a_slot_whose_model_was_seen_is_not_unverified(tmp_path):
 
 def test_a_run_where_nobody_found_anything_is_complete_without_findings(tmp_path):
     open_run(tmp_path, arm='single')
-    close(claim('core-1')['agent_token'], none_found=True,
-          model='claude-sonnet-5-5')
+    close(claim('core-1')['agent_token'], none_found=True)
     written = srv.write_review(claim('recorder')['agent_token'])
     assert written['status'] == 'complete-without-findings'
     assert written['issue_counts']['issues'] == 0
@@ -1350,7 +1347,7 @@ def test_a_run_whose_issues_are_all_suggestions_still_completed(tmp_path):
     editor, accepted = accept_editor(run, uids, issues=issue_batch(
         uids, severity='minor', category='presentation'))
     assert accepted['accepted'] is True, accepted
-    close(editor, model='claude-sonnet-5-5')
+    close(editor)
     written = srv.write_review(token_for('recorder'))
     assert written['status'] == 'complete'
     assert written['required_changes'] == 0
@@ -1385,7 +1382,7 @@ def test_two_findings_from_one_seat_are_two_ledger_ids(tmp_path):
     rows = [json.loads(line) for line in
             (run.review / 'findings.jsonl').read_text(encoding='utf-8').splitlines()]
     assert [row['id'] for row in rows] == ['core-1-1-1', 'core-1-1-2']
-    close(token, model='claude-sonnet-5-5')
+    close(token)
     assert srv.write_review(token_for('recorder'))['status'] == 'complete'
     served = read_run(run.root)['findings']
     assert len({row['id'] for row in served}) == len(served) == 2
@@ -1457,7 +1454,7 @@ def test_the_guard_status_in_the_run_files_is_read_and_not_assumed(tmp_path):
                        comment='...', severity='major')
     srv.submit_finding(token, title='Anchored', line=line, quote=quote, comment='...',
                        severity='major')
-    close(token, model='claude-sonnet-5-5')
+    close(token)
     assert srv.write_review(token_for('recorder'))['status'] == 'complete'
     progress = json.loads((run.review / 'progress.json').read_text(encoding='utf-8'))
     assert progress['review_guard_status'] == 'quarantined'
@@ -1492,7 +1489,7 @@ def test_a_refusal_the_reviewer_answered_is_not_a_finding_the_run_lost(tmp_path)
     assert run.quarantine_held() == []
     assert [row.get('superseded_by') for row in run.quarantine_rows()] == [stored['finding_uid']]
 
-    close(token, model='claude-sonnet-5-5')
+    close(token)
     assert srv.write_review(token_for('recorder'))['status'] == 'complete'
     progress = json.loads((run.review / 'progress.json').read_text(encoding='utf-8'))
     assert progress['review_guard_status'] == 'clean'
@@ -1559,7 +1556,7 @@ def test_only_the_run_key_marks_a_run_blocked_and_never_a_finished_one(tmp_path)
     assert 'request_rejected' in srv.mark_blocked('', 'I would rather it stopped')
     assert 'request_rejected' in srv.mark_blocked('not-the-run-key', 'stop')
     assert run.status == 'running'
-    close(run.agents['core-1'].token, none_found=True, model='claude-sonnet-5-5')
+    close(run.agents['core-1'].token, none_found=True)
     assert srv.write_review(token_for('recorder'))['status'] == 'complete-without-findings'
     refused = srv.mark_blocked(CODES['recorder_key'], 'too late')
     assert 'finished run is not marked blocked' in refused['request_rejected']

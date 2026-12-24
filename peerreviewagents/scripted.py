@@ -72,7 +72,7 @@ by the engine with no model anywhere in it::
         slot.submit_finding(title='The abstract overstates the result',
                             line=line, quote=quote, severity='major',
                             comment='The sentence asserts more than the measurement shows.')
-        slot.submit_report('What I checked and what I raised.')
+        slot.submit_report('What I checked and what I raised.', coverage=slot.coverage())
 
     review = scripted_review('paper.pdf', folder, {'core': reviewer}, reviewers=1)
     reading = read_run(folder)
@@ -113,6 +113,7 @@ from . import issues as issue_model
 from . import names
 from . import problems as problem_list
 from .engine import citation_ledger, paper_base, paper_view
+from .engine import coverage as area_coverage
 from .engine.ingest import DRAFT_FILE, convert_paper
 from .engine.storage import write
 from .plugin import runner as agent_runner
@@ -230,7 +231,7 @@ class ScriptedSlot:
     and the arguments exactly as the tool takes them::
 
         slot.submit_finding(title=…, line=14, quote=…, comment=…, severity='major')
-        slot.submit_report('What I read and what I raised.')
+        slot.submit_report('What I read and what I raised.', coverage=slot.coverage())
 
     The boundary is the agent's own: a tool the definition does not grant
     raises :class:`~peerreviewagents.plugin.runner.NotGranted` and one the
@@ -465,6 +466,27 @@ class ScriptedSlot:
                     break
         return None
 
+    def coverage(self):
+        """A coverage record the server accepts, for a core reviewer's report.
+
+        ``slot.submit_report('…', coverage=slot.coverage())``. One row for each
+        area, in order: ``claims`` examined, on this manuscript's first
+        quotable passage, and the rest ``unresolved``, because a script looked
+        at none of them. Edit the rows for a record that says more. ``None``
+        for every other role, whose report carries no coverage.
+        """
+        if self.role != 'core':
+            return None
+        rows = [{'area': area, 'status': area_coverage.UNRESOLVED,
+                 'reason': 'A script filed this report and did not look.', 'evidence': []}
+                for area in area_coverage.AREAS]
+        found = self.anchor()
+        if found:
+            line, quote = found
+            rows[0].update(status=area_coverage.EXAMINED, reason='The passage was read.',
+                           evidence=[{'quote': quote, 'line': line}])
+        return rows
+
     def base(self):
         """This run's manuscript as a :class:`PaperBase`, or ``None`` before the seal."""
         return srv.current().base
@@ -497,14 +519,14 @@ def reviewer(slot):
     slot.submit_finding(title=f'{slot.slot} raised one problem',
                         line=line, quote=quote, severity='major',
                         comment='The sentence asserts more than the passage behind it shows.')
-    slot.submit_report('What I read and what I raised.')
+    slot.submit_report('What I read and what I raised.', coverage=slot.coverage())
 
 
 def nothing_found(slot):
     """One reviewer with nothing to raise: read the paper, close the slot empty."""
     slot.whole_paper()
     slot.submit_report('I read the manuscript and found nothing to raise.',
-                       none_found=True)
+                       none_found=True, coverage=slot.coverage())
 
 
 def editor(slot):

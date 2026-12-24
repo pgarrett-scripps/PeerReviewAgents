@@ -197,6 +197,11 @@ recorder's `seal_as_converted`. One code path writes the manuscript either way.
   `stages.missing_with_findings` names the stage whose summary and limitations
   are not in it. Every `submit_report` call, taken or refused, is a row in
   `closures.jsonl`, so a slot with no report says which of the two it was.
+- **What a core reviewer covered.** Its `submit_report` accounts for six areas,
+  each `examined`, `unresolved` or `not_applicable` with a reason, and an
+  examined one with an exact quote. The server refuses a report with an area
+  missing, repeated or misquoted, and `REVIEW.md` shows the rows. They are what
+  the reviewer says it covered, not proof that the paper passed.
 - **The citation table.** Every reference and every in-text use is a row the
   server wrote, not a sample an agent chose; see below.
 

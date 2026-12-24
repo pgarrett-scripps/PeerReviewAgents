@@ -209,4 +209,6 @@ def test_no_surface_still_calls_the_numbers_lane_consistency():
         text = path.read_text(encoding='utf-8')
         for stale in ('spec-consistency', 'track consistency', "'consistency'",
                       '`consistency`', 'audit_consistency'):
+            if path.name == 'core-reviewer.md' and stale == '`consistency`':
+                continue  # an area of the coverage record there, and not a lane
             assert stale not in text, f'{path.name} still names the lane {stale}'
