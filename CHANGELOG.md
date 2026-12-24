@@ -28,9 +28,9 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   editor-only tool, `list_issues`. A script of your own for the editor's seat
   has to call `slot.all_findings()` before it submits.
 - **The other answers that grow with the paper, the code or the findings are held
-  to the same limit.** `citation_rows` and `list_code` come in parts, and `citation_rows` has no `omitted`, because
-  no row is left out. `claim_citation_batch` claims only the rows it can hand
-  over whole. `method_claims` and `fix_queue` say how many are `waiting` for the
+  to the same limit.** `citation_rows` and `list_code` come in parts, and
+  `citation_rows` has no `omitted`, because no row is left out.
+  `claim_citation_batch` claims only the rows it can hand over whole. `method_claims` and `fix_queue` say how many are `waiting` for the
   next call. The lists in the Read stage's answers, `claim_agent`,
   `inspect_results`, `search_code` and refusals stop at what fits and say how
   much they left out. A finding, a report, a code verdict or a fix-check problem
