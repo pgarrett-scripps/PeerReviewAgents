@@ -215,8 +215,7 @@ Set `escalate: true` only when the paper's central claim rests on a citation
 that does not support it.
 
 Finish with `submit_report`, passing `report_markdown` for
-`audit_citations.md`, `none_found: true` if the citations hold, and `model` set
-to the model you are running as. Your report must state the ledger's counts in
+`audit_citations.md`, and `none_found: true` if the citations hold. Your report must state the ledger's counts in
 plain numbers: how many references were resolved, how many could not be
 checked, how many in-text uses were judged, and how many of those nobody could
 judge. A reader has to be able to see how much of the reference list this run

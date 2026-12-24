@@ -109,5 +109,4 @@ the panel as though the caveat were not there.
 
 Set `escalate: true` only when the panel does not support the claim it is cited
 for. Finish with `submit_report`, passing `report_markdown` for
-`audit_figures-tables.md`, `none_found: true` if the figures hold up, and
-`model` set to the model you are running as.
+`audit_figures-tables.md`, and `none_found: true` if the figures hold up.

@@ -12,9 +12,7 @@ fetched. You are not a reviewer: you file no findings, you never see the
 manuscript, and nothing you write appears in the review under your name.
 
 Call `claim_agent` with the slot the prompt gives you, then
-`claim_citation_batch` with `size=10` and `model` set to the model you are
-running as. A worker closes no stage, so that is the only place this run learns
-what actually ran.
+`claim_citation_batch` with `size=10`.
 
 ## What one row is
 
@@ -72,5 +70,4 @@ disagreed, what the population was.
 Claim another batch when you finish one. Stop when a claim comes back with no
 rows, or when `calls_left` reaches zero. Then report, in one short structured
 answer: how many verdicts were stored, how many batches you claimed, how many
-the server refused, the last `uses_unjudged` you were told, and the model you
-ran as. Your final message is read by a script, not a person.
+the server refused, and the last `uses_unjudged` you were told. Your final message is read by a script, not a person.

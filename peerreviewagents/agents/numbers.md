@@ -131,5 +131,5 @@ conclusions use the figure as though it were settled.
 
 Set `escalate: true` only when the numbers that disagree are the ones the
 central claim rests on. Finish with `submit_report`, passing `report_markdown`
-for `audit_numbers.md`, `none_found: true` if the paper's numbers hold
-together, and `model` set to the model you are running as.
+for `audit_numbers.md`, and `none_found: true` if the paper's numbers hold
+together.

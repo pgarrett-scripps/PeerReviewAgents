@@ -240,16 +240,22 @@ class ScriptedRunner(Runner):
     consumer writing the folder by hand. A runner holding one starts no agent
     — the orchestrator never gets that far — and the line is the detail on the
     refusal if anything asks it to.
+
+    ``ran_as`` is the model a scripted seat answers as, where a real session's
+    output would name one: a callable taking the task. Left out, every seat
+    answers as the model it was given. Return another name to build a run whose
+    seat ran something else, or ``''`` for one whose output named no model.
     """
 
     remote = False
 
-    def __init__(self, scripts=None, service=None, tokens=1000, missing=''):
+    def __init__(self, scripts=None, service=None, tokens=1000, missing='', ran_as=None):
         self.scripts = dict(scripts or {})
         self.service = service
         self.tokens = tokens
         #: Why nothing can be run here, or ``''`` for a runner that works.
         self.missing = str(missing or '')
+        self.ran_as = ran_as
         self.ran = []
 
     def unavailable(self, models):
@@ -265,6 +271,10 @@ class ScriptedRunner(Runner):
         """What this seat spends: the flat number, or what the callable says."""
         wanted = self.tokens(task) if callable(self.tokens) else self.tokens
         return max(0, int(wanted or 0))
+
+    def model_for(self, task):
+        """What this seat answers as: its own model, or what ``ran_as`` says."""
+        return task.model if self.ran_as is None else str(self.ran_as(task) or '')
 
     def opened(self, service):
         self.service = service
@@ -282,7 +292,7 @@ class ScriptedRunner(Runner):
             # anything blocks the run at start-up — but a caller that drives
             # the panel itself gets the answer a missing harness gives rather
             # than a scripted agent that worked anyway.
-            return Outcome(ending=FAILED, model=task.model, detail=self.missing)
+            return Outcome(ending=FAILED, detail=self.missing)
         if self.service is None:
             raise RuntimeError('a scripted runner needs the run\'s service to call tools')
         script = self.script_for(task)
@@ -290,14 +300,15 @@ class ScriptedRunner(Runner):
         tools = Tools(self.service, task)
         started = time.monotonic()
         if script is None:
-            return Outcome(ending=SILENT, model=task.model, seconds=0.0,
+            return Outcome(ending=SILENT, seconds=0.0,
                            detail=f'nothing is scripted for {task.label}')
+        ran = self.model_for(task)
         try:
             answer = script(tools, task)
         except NotGranted:
             raise
         except Exception as problem:  # noqa: BLE001 - a scripted agent that dies
-            return Outcome(ending=FAILED, model=task.model, tool_calls=len(tools.calls),
+            return Outcome(ending=FAILED, model=ran, tool_calls=len(tools.calls),
                            seconds=time.monotonic() - started,
                            detail=f'{type(problem).__name__}: {problem}')
         seconds = time.monotonic() - started
@@ -308,15 +319,15 @@ class ScriptedRunner(Runner):
             # tool calls the script already made stand, exactly as the killed
             # child's do.
             return Outcome(ending=OVER_BUDGET, tokens=total, usage=self.spent(total),
-                           model=task.model, tool_calls=len(tools.calls), seconds=seconds,
+                           model=ran, tool_calls=len(tools.calls), seconds=seconds,
                            detail=f'the seat spent {total} tokens against a ceiling of '
                                   f'{task.token_ceiling}',
                            record={'scripted': True, 'tools': list(tools.calls)})
         if answer is None:
-            return Outcome(ending=SILENT, model=task.model, tool_calls=len(tools.calls),
+            return Outcome(ending=SILENT, model=ran, tool_calls=len(tools.calls),
                            seconds=seconds, detail='the script answered nothing')
         return Outcome(ending=ANSWERED, answer=dict(answer), tokens=total,
-                       usage=self.spent(total), model=task.model, tool_calls=len(tools.calls),
+                       usage=self.spent(total), model=ran, tool_calls=len(tools.calls),
                        seconds=seconds, record={'scripted': True, 'tools': list(tools.calls)})
 
     def spent(self, total=None):

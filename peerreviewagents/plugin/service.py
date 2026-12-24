@@ -115,6 +115,15 @@ class Service:
         with self.lock:
             return tool(*args, **keywords)
 
+    def observed_model(self, slot, model):
+        """Tell the server which model the runner saw answer in *slot*.
+
+        Not a tool, so no agent can say it: an agent's own word on what it is
+        running as is not evidence of it.
+        """
+        with self.lock:
+            srv.observed_model(slot, model)
+
     def call_async(self, coroutine, timeout=ASYNC_TIMEOUT):
         """Run one coroutine tool, on the serving loop when there is one.
 

@@ -44,11 +44,11 @@ that model, not that the login may not run it.
 Two other things here are about the gap between the plan and what runs.
 :func:`settle` is the one merge of flags over environment, so the starter and
 the server cannot disagree about which models a run asked for. And
-:func:`substitutions` compares what each slot was assigned against what it
-reported running, because Claude Code's silent fallback is exactly what
-:func:`refuse` cannot catch when the substitution happens inside the session:
-a different family is a run that did not happen as recorded, and a different
-version of the same family is simply the version that ran.
+:func:`substitutions` compares what each slot was assigned against the model
+the CLI says answered it, because Claude Code's silent fallback is exactly what
+:func:`refuse` cannot catch when the substitution happens inside the session.
+Every slot is started with a full model id, so any other model, another version
+of the same family included, is a run that did not happen as planned.
 """
 
 from __future__ import annotations
@@ -58,15 +58,14 @@ import os
 import re
 from pathlib import Path
 
-#: The family aliases Claude Code accepts, and the model each one means here.
+#: The short names a person may type, and the model each one means here. They
+#: are resolved on the way in: what a session is started with is the full id.
 ALIASES = {
     'sonnet': 'claude-sonnet-5-6',
     'opus': 'claude-opus-5-6',
     'haiku': 'claude-haiku-5-5',
     'fable': 'claude-fable-5-2',
 }
-#: The alias for one full model id, which is what a per-spawn override takes.
-FAMILY = {full: alias for alias, full in ALIASES.items()}
 #: Every model this plugin knows how to ask for by its full name.
 KNOWN = tuple(sorted(ALIASES.values()))
 
@@ -116,11 +115,6 @@ MANAGED_SETTINGS = (
     '/Library/Application Support/ClaudeCode/managed-settings.json',
     'C:\\ProgramData\\ClaudeCode\\managed-settings.json',
 )
-#: The variable that sets one model for every subagent, whatever a slot asked.
-SUBAGENT_MODEL = 'CLAUDE_CODE_SUBAGENT_MODEL'
-#: The Claude Code release from which that variable ranks *below* a per-spawn
-#: override and an agent file rather than above both.
-SUBAGENT_PRECEDENCE_FIXED = (2, 1, 251)
 
 
 def normalize(name):
@@ -131,19 +125,6 @@ def normalize(name):
     """
     text = str(name or '').strip()
     return ALIASES.get(text.casefold(), text)
-
-
-def spawn_name(name):
-    """What to pass as a per-spawn model override for ``name``.
-
-    A workflow script's per-invocation override is documented to take a family
-    alias, so a full id is sent as its own family's alias and the full id is
-    what gets recorded. The two differ only when a family's newest permitted
-    version is not the version pinned here, and that is the one case where the
-    model an agent reports having run as is worth more than the model this
-    module asked for — which is why both are kept in the run files.
-    """
-    return FAMILY.get(normalize(name), normalize(name))
 
 
 def parse_list(text):
@@ -364,7 +345,7 @@ def allowlist(environ=None, project=None, files=None):
     allowed = set()
     for path in (files if files is not None else settings_files(environ, project)):
         for name in _settings_models(path) or ():
-            allowed |= {name, normalize(name), spawn_name(name)}
+            allowed |= {name, normalize(name)}
     return frozenset(allowed) if allowed else None
 
 
@@ -372,7 +353,7 @@ def available(model, allowed=None):
     """Whether one model can be asked for: by the allowlist, or by being known."""
     full = normalize(model)
     if allowed is not None:
-        return bool({model, full, spawn_name(full)} & set(allowed))
+        return bool({model, full} & set(allowed))
     return full in KNOWN
 
 
@@ -423,111 +404,55 @@ def refuse(assignment, allowed=None, environ=None, project=None):
     return assignment
 
 
-def version_numbers(text):
-    """The leading ``x.y.z`` of a version string as a tuple, or ``()``.
-
-    ``claude --version`` prints ``2.1.251 (Claude Code)``, and a build may add
-    a suffix after the numbers. Only the three numbers are compared.
-    """
-    match = re.match(r'\s*v?(\d+)\.(\d+)\.(\d+)', str(text or ''))
-    return tuple(int(part) for part in match.groups()) if match else ()
-
-
-def subagent_override(version, environ=None):
-    """The refusal line when ``CLAUDE_CODE_SUBAGENT_MODEL`` would outrank this plan.
-
-    Before Claude Code 2.1.251 that variable outranked both a per-spawn model
-    override and an agent file, so with it set every agent in the run would be
-    the one model it names, whatever slot asked for what — and the run would
-    record the plan rather than that. From 2.1.251 it ranks below both and the
-    plan holds, so there is nothing to refuse.
-
-    The variable is the user's and is never unset here: a process that quietly
-    removed it would be deciding something the user set deliberately, and a
-    session started from a different environment is their call to make.
-
-    A version that could not be read is refused the same way. The question the
-    refusal answers is whether this run's per-slot plan will hold, and a
-    version nobody could read cannot answer it: treating silence as "new
-    enough" would run the whole review on one model and record the plan, which
-    is the outcome this check exists to prevent. Unset the variable or install a
-    Claude Code that answers ``--version``, and either way nothing was spent.
-    """
-    environ = os.environ if environ is None else environ
-    value = str(environ.get(SUBAGENT_MODEL) or '').strip()
-    if not value:
-        return None
-    numbers = version_numbers(version)
-    fixed = '.'.join(str(part) for part in SUBAGENT_PRECEDENCE_FIXED)
-    if not numbers:
-        return (f'{SUBAGENT_MODEL} is set to {value} and this Claude Code\'s version could not be '
-                f'read, so whether that variable outranks the per-spawn model this plugin sends '
-                f'cannot be told: before Claude Code {fixed} it does, and every slot would run '
-                f'{normalize(value)} while the run recorded the models it asked for. Start this '
-                f'review from an environment where {SUBAGENT_MODEL} is not set, or from a Claude '
-                'Code that answers --version (no model was run)')
-    if numbers >= SUBAGENT_PRECEDENCE_FIXED:
-        return None
-    return (f'{SUBAGENT_MODEL} is set to {value} and this Claude Code is '
-            f'{str(version).strip()}, where that variable outranks both the per-spawn model this '
-            f'plugin sends and the agent files: every slot would run {normalize(value)} and the '
-            f'run would record the models it asked for instead. Claude Code '
-            f'{fixed} ranks it below both, so '
-            f'upgrade, or start this review from an environment where {SUBAGENT_MODEL} is not set '
-            '(no model was run)')
-
-
-def family_of(name):
-    """Which model family one name belongs to: ``sonnet``, ``opus``, and so on.
-
-    A full id, a family alias and a provider-prefixed id all answer the same
-    family, which is what :func:`substituted` has to compare: Bedrock and
-    Vertex spell the same model differently, and ``ANTHROPIC_DEFAULT_*_MODEL``
-    or an alias resolved elsewhere can land a different *version* of the family
-    that was asked for. A name with no family in it answers itself, so two
-    unknown ids still compare unequal.
-    """
-    full = normalize(name)
-    if full in FAMILY:
-        return FAMILY[full]
-    text = str(full).strip().casefold()
-    if text in ALIASES:
-        return text
-    for part in re.split(r'[^a-z0-9]+', text):
-        if part in ALIASES:
-            return part
-    return text
+#: What an observed id may carry after the assigned one and still be the same
+#: version: the snapshot date, and the marker for the long context window.
+SAME_VERSION = re.compile(r'(-\d{8})?(\[1m\])?', re.IGNORECASE)
 
 
 def substituted(assigned, observed):
-    """Whether ``observed`` is a different *family* from ``assigned``.
+    """Whether ``observed`` is any model other than ``assigned``.
 
-    A different family is a substitution: the slot did not run the model the
-    run is recorded under, and no amount of reading the files afterwards makes
-    it the arm it was supposed to be. A different version of the same family is
-    not — it is which version that family resolved to on this login, and the
-    observed id is simply what gets reported.
+    Another version of the same family counts exactly as another family does:
+    every slot is started with a full model id, so there is no version left for
+    a login to resolve and a different one is a model the plan does not name.
+    ``observed`` is compared as it was written. A bare ``sonnet`` is not a
+    version, so it does not confirm one.
     """
-    if not assigned or not observed:
+    wanted, ran = normalize(assigned), str(observed or '').strip()
+    if not wanted or not ran:
         return False
-    return family_of(assigned) != family_of(observed)
+    return not (ran.startswith(wanted) and SAME_VERSION.fullmatch(ran[len(wanted):]))
+
+
+def observed_of(assigned, seen):
+    """The one model to record for a slot, out of every model it was seen running.
+
+    The first that is not the assigned one, because a slot that ran two models
+    did not run the plan and the second answer must not hide the first. With
+    none, the last seen; with nothing seen, ``''``, which is recorded as not
+    known and never filled in from the plan.
+    """
+    names = [str(name).strip() for name in seen or () if str(name or '').strip()]
+    return next((name for name in names if substituted(assigned, name)),
+                names[-1] if names else '')
 
 
 def substitution_line(slot, assigned, observed):
     """One sentence naming the slot, what it was assigned and what ran."""
-    return (f'{slot} was assigned {normalize(assigned)} but ran {observed}: a different model '
-            'family ran in that slot, so this run did not run the models it records')
+    return (f'{slot} was assigned {normalize(assigned)} but ran {observed}, '
+            'so this run did not run the models it was planned with')
 
 
 def unverified(rows):
-    """The slots that were assigned a model and never reported running one.
+    """The slots that were assigned a model and have none on record as run.
 
     A slot with a plan and no observation is not a substitution — nothing was
     seen to disagree with the plan — and it does not hold a review back. What
-    it does mean is that the plan for those slots is only a plan: the stream
-    carried no model for them and the agent never said, so nobody can tell from
-    this folder whether they ran it. Named here once, so the report and
-    :func:`peerreviewagents.read_run` say the same thing about the same folder.
+    it does mean is that the plan for those slots is only a plan: the session's
+    output named no model, so nobody can tell from this folder whether they ran
+    it, and the plan is never written down in its place. Named here once, so
+    the report and :func:`peerreviewagents.read_run` say the same thing about
+    the same folder.
 
     A row with no ``assigned_model`` is not counted: a pre-0.9.0 run recorded no
     plan at all, and there is nothing there to be unverified against.
@@ -547,52 +472,19 @@ def unverified_line(slots):
             + ' is unverified')
 
 
-#: The slot names that write no part of the review. A citation worker fills in
-#: a table the citations specialist re-checks before anything in it becomes a
-#: finding, so what model it ran changes no sentence anyone publishes.
-WORKER_PREFIX = 'cite-'
-
-
-def is_worker_slot(slot):
-    return str(slot or '').startswith(WORKER_PREFIX)
-
-
 def substitutions(rows):
-    """One line per agent row whose observed model is a different family.
+    """One line per agent row whose observed model is not the one it was given.
 
     ``rows`` are :func:`peerreviewagents.engine.usage.agent_rows` rows, where
-    ``assigned_model`` is the plan and ``model`` is what the slot reported
-    running. A slot with no observation is not a substitution: nothing was seen
-    to disagree with.
-
-    The citation workers are left out of this list and returned by
-    :func:`worker_substitutions` instead — see there for why.
+    ``assigned_model`` is the plan and ``model`` is what the CLI named as having
+    answered. A slot with no observation is not a substitution: nothing was seen
+    to disagree with (see :func:`unverified`). Every kind of slot counts, the
+    reader and the citation workers included.
     """
-    lines = []
-    for row in rows or ():
-        assigned, observed = row.get('assigned_model'), row.get('model')
-        if substituted(assigned, observed) and not is_worker_slot(row.get('slot')):
-            lines.append(substitution_line(row.get('slot') or 'a slot', assigned, observed))
-    return lines
-
-
-def worker_substitutions(rows):
-    """The same, for the slots that write no part of the review.
-
-    A reviewer, specialist or editor that ran another model family means the
-    run is an arm nobody ran: a report would be attributed to a model that
-    never wrote it, so the review is not published. A citation worker is not
-    that. It files no report and no finding; it writes verdicts into a table,
-    and every row that becomes a finding is re-read by the citations specialist
-    first. Withholding a whole review because a Haiku worker resolved to
-    another Haiku family threw away work that was still the editor's own —
-    reporting it, loudly and by slot, is what it is worth.
-    """
-    return [substitution_line(row.get('slot') or 'a worker', row.get('assigned_model'),
+    return [substitution_line(row.get('slot') or 'a slot', row.get('assigned_model'),
                               row.get('model'))
             for row in rows or ()
-            if is_worker_slot(row.get('slot'))
-            and substituted(row.get('assigned_model'), row.get('model'))]
+            if substituted(row.get('assigned_model'), row.get('model'))]
 
 
 def summary(assignment):

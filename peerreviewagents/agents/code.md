@@ -192,7 +192,6 @@ where a second passage of the paper matters, pass it as `corroborating_quote`.
 
 Set `escalate: true` only where the code does something different from the
 paper in a way that changes a result the paper reports. Finish with
-`submit_report`, passing `report_markdown` for `audit_code.md`, `none_found:
-true` if the code matches the paper everywhere you checked, and `model` set to
-the model you are running as. In the report, say which files you opened and
+`submit_report`, passing `report_markdown` for `audit_code.md`, and `none_found:
+true` if the code matches the paper everywhere you checked. In the report, say which files you opened and
 which parts of the methods you could not check against the snapshot at all.

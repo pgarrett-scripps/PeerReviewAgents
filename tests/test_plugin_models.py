@@ -142,11 +142,18 @@ def test_the_arguments_and_the_environment_are_merged_in_one_place():
     assert model_plan.settle(environ={}) == {}, 'nobody chose anything'
 
 
-def test_the_override_is_the_family_and_the_record_is_the_version():
-    """A per-spawn override takes an alias; the run records the version."""
-    assert model_plan.spawn_name(OPUS) == 'opus'
-    assert model_plan.spawn_name('opus') == 'opus'
+def test_only_the_assigned_version_is_the_assigned_model():
+    """Another version of the family is another model; a date or a window is not."""
     assert model_plan.normalize('fable') == FABLE
+    assert not model_plan.substituted(SONNET, SONNET)
+    assert not model_plan.substituted(SONNET, SONNET + '-20260901')
+    assert not model_plan.substituted(SONNET, SONNET + '[1m]')
+    assert model_plan.substituted(SONNET, 'claude-sonnet-5-5')
+    assert model_plan.substituted(SONNET, OPUS)
+    # One wrong answer among several is the one recorded, and silence is silence.
+    assert model_plan.observed_of(SONNET, ['claude-sonnet-5-5', SONNET]) == 'claude-sonnet-5-5'
+    assert model_plan.observed_of(SONNET, [SONNET, '', None]) == SONNET
+    assert model_plan.observed_of(SONNET, []) == ''
 
 
 # -- the refusal ------------------------------------------------------------
@@ -212,46 +219,13 @@ def test_an_allowlist_in_the_settings_decides_what_is_available(tmp_path, monkey
     assert nothing is None, 'no allowlist is no restriction, not an empty one'
 
 
-def test_an_old_claude_code_with_the_subagent_variable_set_is_refused():
-    """Before 2.1.251 that variable outranked the per-spawn model and the files.
-
-    Every slot would have run the one model it names while the run recorded the
-    plan. The variable is the user's, so it is never unset here: the refusal
-    says to upgrade or to start the review from an environment without it.
-    """
-    set_to = {'CLAUDE_CODE_SUBAGENT_MODEL': 'haiku'}
-    line = model_plan.subagent_override('2.1.250', environ=set_to)
-    assert 'CLAUDE_CODE_SUBAGENT_MODEL' in line and 'haiku' in line
-    assert HAIKU in line and '2.1.250' in line and '2.1.251' in line
-    assert 'no model was run' in line
-
-    assert model_plan.subagent_override('2.1.251', environ=set_to) is None
-    assert model_plan.subagent_override('2.1.322', environ=set_to) is None
-    assert model_plan.subagent_override('2.2.0', environ=set_to) is None
-    assert model_plan.subagent_override('2.1.250', environ={}) is None
-    assert model_plan.subagent_override('2.1.250', environ={'CLAUDE_CODE_SUBAGENT_MODEL': ' '}) \
-        is None
-    # A version nobody could read cannot answer the only question the check
-    # asks, which is whether this run's per-slot plan will hold. Reading
-    # silence as "new enough" would run the whole review on one model and
-    # record the plan, which is the outcome being prevented.
-    for unreadable in ('unknown', '', None, 'Claude Code'):
-        refused = model_plan.subagent_override(unreadable, environ=set_to)
-        assert refused and 'could not be read' in refused
-        assert 'CLAUDE_CODE_SUBAGENT_MODEL' in refused and HAIKU in refused
-        assert 'no model was run' in refused
-    assert model_plan.subagent_override('unknown', environ={}) is None, \
-        'an unreadable version with the variable unset is nothing to refuse'
-
-
 def test_the_agent_files_pin_the_same_models_this_module_defaults_to():
     """The frontmatter is the fallback, so it must not disagree with the plan.
 
-    A per-spawn override is what normally decides a slot's model; the agent
-    file's ``model:`` is what runs when none arrives — a dropped relay, a
-    version of Claude Code that ignores the override. Two answers in two places
-    is how a run comes to record a model it did not run, so the twelve files
-    and the defaults here are checked against each other rather than by hand.
+    The run's plan is what decides a slot's model; the agent file's ``model:``
+    is what runs where a task carries none. Two answers in two places is how a
+    run comes to record a model it did not run, so the files and the defaults
+    here are checked against each other rather than by hand.
     """
     pinned = {}
     for name in agent_pack.names():
@@ -297,7 +271,7 @@ def test_nothing_in_the_module_gates_on_billing_or_usage():
 # -- through the server -----------------------------------------------------
 
 
-def test_ingest_settles_the_models_and_hands_back_the_spawn_override(tmp_path):
+def test_ingest_settles_the_models_and_hands_back_each_full_id(tmp_path):
     answer = opened(tmp_path, reviewers=3)
     assert models_of(answer) == {
         'core-1': SONNET, 'core-2': OPUS, 'core-3': HAIKU,
@@ -310,8 +284,7 @@ def test_ingest_settles_the_models_and_hands_back_the_spawn_override(tmp_path):
         **{f'cite-{index}': HAIKU for index in range(1, srv.CITATION_WORKERS + 1)},
         # No recorder: the one slot that starts no session has no model.
         'editor': FABLE}
-    spawns = {row['slot']: row['spawn'] for row in answer['models']}
-    assert spawns['core-2'] == 'opus' and spawns['editor'] == 'fable'
+    assert all(set(row) == {'slot', 'model'} for row in answer['models']), 'and no alias'
 
 
 def test_the_flags_reach_every_slot_through_ingest(tmp_path):

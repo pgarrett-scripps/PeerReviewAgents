@@ -1063,8 +1063,8 @@ def test_a_ledger_that_cannot_be_read_is_reported_and_never_read_as_clean(tmp_pa
 # -- stage 3: the workers fill the table in, and file nothing ---------------
 
 
-def test_a_worker_claims_its_own_batch_and_says_what_model_it_ran(tmp_path):
-    """A worker files no report, so the model it names here is the observation."""
+def test_a_worker_claims_its_own_batch_and_is_recorded_as_the_model_seen(tmp_path):
+    """What a worker says it is running is not recorded; what the runner saw is."""
     token, claimed, stored = judged(tmp_path)
     run = srv.current()
     assert claimed['slot'] == 'cite-1'
@@ -1079,8 +1079,11 @@ def test_a_worker_claims_its_own_batch_and_says_what_model_it_ran(tmp_path):
     protocol = json.loads((run.review / 'protocol.json').read_text(encoding='utf-8'))
     row = protocol['agents']['cite-1']
     assert row['assigned_model'] == model_plan.DEFAULT_CITATION_WORKER_MODEL
-    assert row['model'] == 'claude-haiku-5-5'
+    assert row['model'] is None, 'the worker said so, and nothing saw it'
     assert row['role'] == 'citation-worker'
+    srv.observed_model('cite-1', 'claude-haiku-5-5')
+    protocol = json.loads((run.review / 'protocol.json').read_text(encoding='utf-8'))
+    assert protocol['agents']['cite-1']['model'] == 'claude-haiku-5-5'
 
     # A second worker is handed nothing: the first worker's claim is recorded.
     other = srv.claim_citation_batch(token_for('cite-2'))
@@ -1335,36 +1338,28 @@ def test_the_run_files_and_the_report_say_what_the_citations_cost(tmp_path):
     assert rendered['Ledger'] == names.RUN_DIRECTORY + '/' + cl.LEDGER_PATH
 
 
-def test_a_worker_that_ran_another_model_family_is_reported_and_the_review_stands(tmp_path):
-    """A substituted worker is named in `problems`, and withholds no review.
-
-    Claude Code substitutes a model it may not run rather than refusing, and a
-    reviewer, specialist or editor that happened to is a run nobody ran: its
-    report would be attributed to a model that never wrote it, so it is not
-    published. A citation worker is not that. It files no report and no
-    finding, and every row of its table that becomes a finding is re-read by
-    the citations specialist first — so the swap is reported by slot, loudly,
-    and the editor's own review still publishes.
-    """
+def test_a_worker_that_ran_another_model_withholds_the_review_like_any_slot(tmp_path):
+    """A substituted worker is a run that did not run its plan, as any slot's is."""
     resolved_run(tmp_path)
     token = token_for('cite-1')
-    claimed = srv.claim_citation_batch(token, size=10, model='claude-sonnet-5-5')
+    claimed = srv.claim_citation_batch(token, size=10,
+                                       model=model_plan.DEFAULT_CITATION_WORKER_MODEL)
     assert claimed['rows'], claimed
     for row in claimed['rows']:
         passage = row['source_text'].split('\n', 1)[1].split('. ')[0] + '.'
         assert srv.submit_citation_verdict(token, row['row_id'], 'supports',
                                            passage=passage).get('stored')
+    srv.observed_model('cite-1', 'claude-sonnet-5-5')
     run = srv.current()
     finish(run)
 
     reading = read_run(run.review)
-    assert reading['publishable'] is True, reading['not_publishable_reasons']
-    assert all('cite-1' not in reason for reason in reading['not_publishable_reasons'])
+    assert reading['publishable'] is False
     named = [line for line in reading['problems'] if line.startswith('cite-1 ')]
     assert len(named) == 1, reading['problems']
     assert model_plan.DEFAULT_CITATION_WORKER_MODEL in named[0]
     assert 'claude-sonnet-5-5' in named[0]
-    assert 'different model family' in named[0]
+    assert named == reading['not_publishable_reasons']
     # Both facts on the row, and neither shown as the other.
     row = next(one for one in reading['agents'] if one['slot'] == 'cite-1')
     assert row['assigned_model'] == model_plan.DEFAULT_CITATION_WORKER_MODEL
