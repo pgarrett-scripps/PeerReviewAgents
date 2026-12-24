@@ -101,9 +101,9 @@ and how many there were, so a reader can tell a spot-check from a wave-through.
   line in a two-column PDF produces exactly this row, so find the reference's
   own line in the manuscript — `search` the label or the title — read the DOI as
   the paper prints it, and file the finding only if the printed DOI really is
-  the one that does not resolve. If the note says the DOI was read out of the reference text rather
-  than given as a field, that caveat is already on the row and the check is
-  not optional.
+  the one that does not resolve. If the note says the DOI was read out of the
+  reference text rather than given as a field, that caveat is already on the row
+  and the check is not optional.
 - `printed_doi_damaged: true` or a `repaired_doi` on the row means the DOI in
   the reference field is cut short — the page prints it with a space inside it
   and the reader kept only the half before the break. The resolver rejoined it
@@ -215,8 +215,8 @@ Set `escalate: true` only when the paper's central claim rests on a citation
 that does not support it.
 
 Finish with `submit_report`, passing `report_markdown` for
-`audit_citations.md`, and `none_found: true` if the citations hold. Your report must state the ledger's counts in
-plain numbers: how many references were resolved, how many could not be
-checked, how many in-text uses were judged, and how many of those nobody could
-judge. A reader has to be able to see how much of the reference list this run
-actually checked — not just what it found.
+`audit_citations.md`, and `none_found: true` if the citations hold. Your report
+must state the ledger's counts in plain numbers: how many references were
+resolved, how many could not be checked, how many in-text uses were judged, and
+how many of those nobody could judge. A reader has to be able to see how much of
+the reference list this run actually checked — not just what it found.

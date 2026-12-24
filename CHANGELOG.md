@@ -11,6 +11,27 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A core reviewer says what it covered.** `submit_report` takes `coverage`,
+  and a core slot is refused without it: one row for each of `claims`,
+  `comparators`, `measurement`, `interventions`, `replication` and
+  `consistency`, with a status of `examined`, `unresolved` or `not_applicable`,
+  a short reason, and for an examined area one to three exact quotes, held to
+  the matcher findings use. A refusal names every row to fix. It spends no tool
+  call. The record is `coverage` in the slot's `report.json` and in
+  `reviewer-N/findings.json`, and a table in `REVIEW.md` and `REVIEW.txt` that
+  says it is the reviewer's account and not proof that the paper passed. The
+  editor is not shown it. `ScriptedSlot.coverage()` builds one, and a script of
+  your own for a core seat has to pass one.
+- **The core reviewer's brief asks for every problem it would defend.** Each is
+  filed at its honest severity, with no quota and no padding;
+  `discarded_hypotheses` is for ideas that were checked and failed. A weakness
+  the paper admits is filed at a lower severity where it still limits a claim,
+  and a limit the paper deals with in full is still not a finding. The brief
+  gains questions about the design for papers they fit: what changed between the
+  groups and what changed with it, selection that depends on the outcome, the
+  unit that was assigned, and who was counted. Its turn cap goes from 45 to 60;
+  its 30 tool calls are unchanged. What this does to reviews has not been
+  measured.
 - **A run asks for an exact model, and says when it did not get it.** Every
   session is started with the full id it was assigned
   (`--model claude-sonnet-5-6`); the family alias, `spawn` in the `ingest`
@@ -19,9 +40,9 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `problems` and makes the run unpublishable, for every slot: the reader and the
   citation workers count too, and a fix check names it in `file_problems`. A
   release date or `[1m]` after the assigned id is still that id. The model
-  recorded is Claude Code's own account of the session, never the agent's:
-  `model` on `submit_report` and `claim_citation_batch` is accepted and not
-  recorded. A session whose output names no model is recorded as unknown, in
+  recorded is Claude Code's own account of the session, never the agent's, and
+  `submit_report` and `claim_citation_batch` no longer take `model`. A session
+  whose output names no model is recorded as unknown, in
   `identity['models_unverified']`, and still withholds nothing.
   `ai_read.reader_model` is now the model seen reading, with the planned one
   beside it as `ai_read.reader_model_assigned`; `read_run()['manuscript']`

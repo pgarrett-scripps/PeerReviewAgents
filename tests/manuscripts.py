@@ -32,6 +32,13 @@ from peerreviewagents.plugin import server as srv
 #: manifest, so it says what it is rather than naming a test.
 NOTHING_READ = 'no model reads anything in this suite, so the draft is sealed as converted'
 
+#: The coverage record of a core reviewer that looked at nothing, which is what a
+#: test closing a slot by hand has done. The server takes it from a core slot and
+#: ignores it from any other, so a loop over both passes it to each.
+COVERAGE = [{'area': area, 'status': 'unresolved', 'reason': 'This test read nothing.'}
+            for area in ('claims', 'comparators', 'measurement', 'interventions',
+                         'replication', 'consistency')]
+
 #: The content streams :func:`pdf_with_rotations` writes its pages from: one
 #: upright page of prose and one page of a table, each four lines of text.
 PAGES = [

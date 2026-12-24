@@ -40,7 +40,15 @@ import anyio.to_thread
 
 from .. import issues as issue_model
 from .. import problems as problem_list
-from ..engine import citation_ledger, code_source, fix_report, paper_base, paper_view, quotes
+from ..engine import (
+    citation_ledger,
+    code_source,
+    fix_report,
+    paper_base,
+    paper_view,
+    quotes,
+)
+from ..engine import coverage as area_coverage
 from ..engine import reader as engine_reader
 from ..engine.annotations import line_finding, quarantine_findings, superseded_quarantine
 from ..engine.domain_registry import context as domain_context
@@ -3564,17 +3572,24 @@ def submit_finding(agent_token: str, title: str, quote: str, comment: str,
 
 def submit_report(agent_token: str, summary=None, limitations=None,
                   investigation_summary='', discarded_hypotheses=None,
-                  none_found=False, model='',
-                  report_markdown='') -> dict:
+                  none_found=False, report_markdown='', coverage=None) -> dict:
     """Close your stage. Required: the ledger counts a stage as done only after this.
+
+    A core reviewer passes ``coverage``, a list with exactly one row for each
+    area (claims, comparators, measurement, interventions, replication,
+    consistency), each row ``{area, status, reason, evidence}``.
+    ``status`` is ``examined``, ``unresolved`` or ``not_applicable``; ``reason``
+    is at most 450 characters; ``evidence`` is up to three
+    ``{quote, line, end_line, document}`` of which only ``quote`` is always
+    needed, and an examined area has at least one. The quotes are matched as a
+    finding's is, and a refusal names every row to fix. No other slot needs it,
+    and none is stored from one.
 
     Pass ``none_found`` with an empty-handed summary rather than inventing a
     finding. A specialist's ``report_markdown`` is written to ``audit_<track>.md``.
-    ``model`` is accepted and not recorded: which model ran is taken from the
-    session's own output, never from what the agent says it is.
 
-    ``summary``, ``investigation_summary``, ``model`` and ``report_markdown``
-    are text; ``limitations`` and ``discarded_hypotheses`` are lists of strings;
+    ``summary``, ``investigation_summary`` and ``report_markdown`` are text;
+    ``limitations`` and ``discarded_hypotheses`` are lists of strings;
     ``none_found`` is true or false. The types are checked here rather than by
     the schema, so a refusal over one is recorded in the run's own logs — the
     closure log for every slot, and the editor log as well where the caller is
@@ -3607,7 +3622,7 @@ def submit_report(agent_token: str, summary=None, limitations=None,
 
     wrong = _wrong_types(
         (('summary', summary), ('investigation_summary', investigation_summary),
-         ('model', model), ('report_markdown', report_markdown)),
+         ('report_markdown', report_markdown)),
         (('limitations', limitations), ('discarded_hypotheses', discarded_hypotheses)))
     # `none_found` is the one argument whose wrong value changes the ledger's
     # meaning rather than a field's: it says this stage reviewed the manuscript
@@ -3649,12 +3664,20 @@ def submit_report(agent_token: str, summary=None, limitations=None,
     mine = [f for f in run.pooled() if f['slot'] == agent.slot]
     if none_found and mine:
         return refuse(f'You stored {len(mine)} finding(s); none_found contradicts the ledger.')
+    covered = {}
+    if agent.role == 'core':
+        areas, wrong = area_coverage.check(run.base, coverage)
+        if wrong:
+            return refuse('The coverage record is not complete, so your stage is not closed and '
+                          'nothing was stored. Fix these rows and call submit_report again with '
+                          'all six:\n- ' + '\n- '.join(wrong), problems=wrong)
+        covered = {'coverage': areas}
     agent.report = {'slot': agent.slot, 'role': agent.role, 'track': agent.track,
                     'attempt': agent.attempt, 'summary': summary,
                     'limitations': list(limitations or []),
                     'investigation_summary': investigation_summary,
                     'discarded_hypotheses': list(discarded_hypotheses or []),
-                    'none_found': bool(none_found and not mine),
+                    'none_found': bool(none_found and not mine), **covered,
                     # Filled in by `Run.observe` when this session ends.
                     'model': None,
                     'tool_calls': agent.calls, 'findings': len(mine), 'closed': now()}
@@ -3760,7 +3783,11 @@ def list_findings(agent_token: str, track: str = '', include_comment: bool = Tru
             row['comment'] = finding.get('comment')
         out.append(row)
     answer = {'count': len(out), 'findings': out, 'order': 'randomised per run',
-              'reports': [a.report for a in run.agents.values() if a.report
+              # Without the coverage record: it is a reviewer's account of its
+              # own reading, shown to people beside the review, and an editor
+              # ranking findings has nothing to do with it.
+              'reports': [{key: value for key, value in a.report.items() if key != 'coverage'}
+                          for a in run.agents.values() if a.report
                           and (a.slot in agent.sees or agent.role in ('editor', 'recorder'))],
               'ledger': run.visible_ledger(agent)}
     if agent.role == 'editor':
@@ -5192,12 +5219,11 @@ def citation_rows(agent_token: str, kind: str = 'problems', row_id: str = '',
             'summary': citation_ledger.summary_line(totals), **left}
 
 
-def claim_citation_batch(agent_token: str, size: int = CITATION_BATCH, model: str = '') -> dict:
+def claim_citation_batch(agent_token: str, size: int = CITATION_BATCH) -> dict:
     """Citation worker only: take the next batch of in-text uses to judge.
 
     Each row is one citing sentence and the stored source text for the work it
-    cites. Nobody else is given the rows you claim. ``model`` is accepted and
-    not recorded: which model ran is taken from the session's own output.
+    cites. Nobody else is given the rows you claim.
     """
     agent, refused = _ledger_call(agent_token, 'claim_citation_batch')
     if refused:
@@ -5444,6 +5470,7 @@ def write_review(agent_token: str) -> dict:
             'summary': (reviewer.report or {}).get('summary', ''),
             'findings': [_public(f) for f in run.pooled() if f['slot'] == slot],
             'limitations': (reviewer.report or {}).get('limitations', []),
+            'coverage': (reviewer.report or {}).get('coverage', []),
             'reviewer_count': 1,
             'workflow_version': WORKFLOW_VERSION,
             'review_guard_status': run.guard_status(slot),

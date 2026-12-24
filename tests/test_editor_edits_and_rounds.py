@@ -17,7 +17,7 @@ import json
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
-from manuscripts import seal_converted
+from manuscripts import COVERAGE, seal_converted
 
 from peerreviewagents import agents as agent_pack
 from peerreviewagents import issues as issue_model
@@ -119,7 +119,7 @@ def file_findings(run, count=4, slot='core-1'):
             severity=('major', 'moderate', 'minor')[index % 3])
         assert stored.get('stored'), stored
         uids.append(stored['finding_uid'])
-    assert srv.submit_report(token, 'What I checked.', model=run.models.get(slot))['closed']
+    assert srv.submit_report(token, 'What I checked.', coverage=COVERAGE)['closed']
     return uids
 
 
@@ -127,7 +127,7 @@ def close_the_others(run, slots=('core-2',)):
     for slot in slots:
         token = token_for(slot)
         assert srv.submit_report(token, 'Nothing further.', none_found=True,
-                                 model=run.models.get(slot))['closed']
+                                 coverage=COVERAGE)['closed']
 
 
 def issue(name, rank, members, **extra):
@@ -218,7 +218,7 @@ def test_an_issue_is_renamed_by_retiring_the_name_it_had(tmp_path):
 
     assert renamed['issues_held'] == 1 and renamed['findings_without_issue'] == 0
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
     srv.write_review(token_for('recorder'))
     document = json.loads((run.review / 'issues.json').read_text(encoding='utf-8'))
     assert [row['name'] for row in document['issues']] == ['What the passages will not carry']
@@ -503,7 +503,7 @@ def test_a_null_name_or_a_null_quote_is_absent_and_not_the_word_none(tmp_path):
     srv.submit_issues(editor, [issue('The right shape', 1, uids) | {
         'rebuttal_quote': None, 'rebuttal_line': None}])
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
     srv.write_review(token_for('recorder'))
     stored = json.loads((run.review / 'issues.json').read_text(encoding='utf-8'))['issues'][0]
     assert stored['rebuttal_quote'] is None and stored['rebuttal_line'] is None
@@ -535,7 +535,7 @@ def test_a_refused_submit_issues_leaves_the_accepted_review_standing(tmp_path):
     assert refused.get('reopened') is None, 'a refused call reopens nothing'
     assert run.agents['editor'].editor_package is package, 'the accepted review is untouched'
     assert written.is_file(), 'and the file it wrote is still there'
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
     assert srv.write_review(token_for('recorder'))['status'] == 'complete'
     assert read_run(run.review)['issues_source'] == 'editor'
 
@@ -548,7 +548,7 @@ def test_nothing_reopens_the_review_once_the_editor_has_filed_its_report(tmp_pat
     editor = token_for('editor')
     srv.submit_issues(editor, [issue('The one reading', 1, uids)])
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
 
     refused = srv.submit_issues(editor, [issue('A second reading', 1, uids)])
 
@@ -567,7 +567,7 @@ def test_no_call_reopens_a_run_whose_files_are_written(tmp_path):
     editor = token_for('editor')
     srv.submit_issues(editor, [issue('The one reading', 1, uids)])
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
     assert srv.write_review(token_for('recorder'))['status'] == 'complete'
 
     refused = srv.submit_issues(editor, retire=['The one reading'])
@@ -619,7 +619,7 @@ def test_no_published_file_holds_a_path_from_the_machine(tmp_path):
     srv.submit_issues(editor, 5)
     srv.submit_issues(editor, [issue('The one reading', 1, uids)])
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
     srv.write_review(token_for('recorder'))
 
     for name in ('issues.json', 'REVIEW.md'):
@@ -679,7 +679,7 @@ def test_a_rebuttal_quote_outside_the_case_it_answers_is_refused(tmp_path):
 
     srv.submit_issues(editor, [issue('The one reading', 1, uids)])
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
     srv.write_review(token_for('recorder'))
     stored = json.loads((run.review / 'issues.json').read_text(encoding='utf-8'))['issues'][0]
     assert stored['rebuttal_quote'] is None and stored['rebuttal_line'] is None
@@ -776,7 +776,7 @@ def test_findings_passing_the_limit_after_the_editor_claimed_keep_its_review(tmp
     monkeypatch.setattr(srv, 'MAX_EDITOR_FINDINGS', 1)
     srv.submit_issues(editor, [issue('The one reading', 1, uids)])
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
 
     assert srv.write_review(token_for('recorder'))['status'] == 'complete'
 
@@ -806,7 +806,7 @@ def test_the_integrations_doc_names_every_key_the_document_publishes(tmp_path):
     editor = token_for('editor')
     srv.submit_issues(editor, [issue('The one reading', 1, uids)])
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
     srv.write_review(token_for('recorder'))
 
     document = json.loads((run.review / 'issues.json').read_text(encoding='utf-8'))
@@ -828,8 +828,7 @@ def a_written_review(tmp_path, **kwargs):
     editor = token_for('editor')
     srv.submit_issues(editor, [issue('The one reading the passages carry', 1, uids)])
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped and ranked.',
-                             model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped and ranked.')['closed']
     recorder = token_for('recorder')
     written = srv.write_review(recorder)
     assert written['status'] == 'complete', written
@@ -853,8 +852,7 @@ def test_a_written_review_cannot_be_rewritten_by_the_editor_that_wrote_it(tmp_pa
         significance='Nothing here matters after all.',
         strength_of_evidence='Fully supported.',
         verdict_reasoning='I have changed my mind about every issue of this review.')
-    repeated = srv.submit_report(editor, 'A different closing story.',
-                                 model=run.models.get('editor'))
+    repeated = srv.submit_report(editor, 'A different closing story.')
     republished = srv.write_review(recorder)
     reissued = srv.reissue_claim_code(CODES['recorder_key'], 'editor')
 
@@ -985,8 +983,7 @@ def test_not_one_file_in_a_complete_folder_is_written_again(tmp_path):
             quote=quote, comment='Raised after the review was written.',
             severity='minor'),
         'submit_issues': srv.submit_issues(editor, retire=['The one reading the passages carry']),
-        'submit_report': srv.submit_report(editor, 'A different closing story.',
-                                           model=run.models.get('editor')),
+        'submit_report': srv.submit_report(editor, 'A different closing story.'),
         'write_review': srv.write_review(recorder),
         'claim_agent': srv.claim_agent('core-2', 'whatever-code-it-holds'),
         'reissue_claim_code': srv.reissue_claim_code(CODES['recorder_key'], 'editor'),
@@ -1076,7 +1073,7 @@ def test_run_status_carries_the_counts_of_a_written_review_on_every_arm(tmp_path
         if agent is not None and agent.report:
             continue
         assert srv.submit_report(token_for(slot), 'Nothing further.', none_found=True,
-                                 model=run.models.get(slot))['closed']
+                                 coverage=COVERAGE)['closed']
     written = srv.write_review(token_for('recorder'))
     assert written['status'] in srv.COMPLETE_STATUSES, written
     document = json.loads((run.review / 'issues.json').read_text(encoding='utf-8'))
@@ -1241,8 +1238,7 @@ def test_the_editor_cannot_close_its_stage_before_its_review_is_accepted(tmp_pat
     editor = token_for('editor')
     srv.submit_issues(editor, [issue('The first reading', 1, [uids[0]])])
 
-    premature = srv.submit_report(editor, 'I grouped what I could.',
-                                  model=run.models.get('editor'))
+    premature = srv.submit_report(editor, 'I grouped what I could.')
 
     assert 'request_rejected' in premature, premature
     assert 'submit_editor has not accepted a review yet' in premature['request_rejected']
@@ -1253,7 +1249,7 @@ def test_the_editor_cannot_close_its_stage_before_its_review_is_accepted(tmp_pat
     # And nothing is stranded: the editor carries on from where it was.
     assert srv.submit_issues(editor, [issue('The first reading', 1, uids)])['issues_held'] == 1
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
 
 
 def test_every_editor_refusal_of_a_closure_is_in_the_editor_log(tmp_path):
@@ -1292,7 +1288,7 @@ def test_every_editor_refusal_of_a_closure_is_in_the_editor_log(tmp_path):
     assert logged.count('"tool": "submit_report"') >= len(cases)
 
     assert close_the_review(editor)['accepted'] is True
-    assert srv.submit_report(editor, 'Grouped.', model=run.models.get('editor'))['closed']
+    assert srv.submit_report(editor, 'Grouped.')['closed']
     rows = [json.loads(line) for line in
             (run.review / 'editor-log.jsonl').read_text(encoding='utf-8').splitlines() if line]
     assert rows[-1] == {**rows[-1], 'tool': 'submit_report', 'accepted': True, 'refusal': None}
