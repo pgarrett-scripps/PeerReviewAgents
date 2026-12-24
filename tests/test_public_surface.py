@@ -536,8 +536,8 @@ def test_a_scripted_review_can_run_the_citations_lane_with_no_network(tmp_path):
                                               offline=True)
 
     assert review.status == 'complete'
-    # No retry gap was waited out: a gap is five minutes, and three of them is
-    # what this lane used to spend before reporting the rows unchecked.
+    # No retry pause was waited out: `waited` below is the lane's own word for
+    # it, and this is the clock's.
     assert time.monotonic() - started < 60
     stages = json.loads((review.review / 'citations' / 'stages.json').read_text(encoding='utf-8'))
     resolve = stages['resolve']

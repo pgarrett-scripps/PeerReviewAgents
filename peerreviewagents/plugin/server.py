@@ -545,23 +545,6 @@ def complete_folder_message(root, review, status):
             'here takes no run at all: the review is ' + str(Path(review) / 'REVIEW.md') + '.')
 
 
-def run_deadline():
-    """The POSIX second the launcher will end this run at, or ``None``.
-
-    Set by the starter in this session's environment, because nothing inside
-    the session can see the driver's wall clock otherwise. A tool that is
-    thinking about waiting needs it: the citation resolve stage's retry gap is
-    five minutes, which is a wait inside a ninety-minute run and a pointless
-    sleep inside a seven-minute one. Absent, unreadable or in the past, the
-    answer is ``None`` and whoever asked does not wait.
-    """
-    try:
-        deadline = float(os.environ.get('PEERREVIEW_RUN_DEADLINE') or 0)
-    except ValueError:
-        return None
-    return deadline if deadline > 0 else None
-
-
 def as_number(text):
     """One token as a float, or ``None``. ``0.50`` and ``0.5`` are the same number."""
     try:
@@ -5216,34 +5199,29 @@ def _ledger_call(token, name):
     return agent, None
 
 
-async def resolve_citations(recorder_key: str, limit: int = 15) -> dict:
-    """Recorder only: look the next references up. Stage 2, and no model runs.
+async def resolve_citations(recorder_key: str) -> dict:
+    """Recorder only: look the references up. Stage 2, and no model runs.
 
     The server resolves every reference the paper lists — the printed DOI at
     Crossref, then a bibliographic title search at Crossref and Europe PMC for
     anything that did not resolve — and records what it found field by field,
     with the abstract or open-access full text the workers will judge against.
 
-    One call does ``limit`` references, or all of them at ``0``. Call it again
-    while it answers ``remaining`` above zero **and** ``retry_after`` zero: a
-    row whose lookups did not answer is owed another attempt, and the attempts
-    are minutes apart, so ``remaining`` above zero with ``retry_after`` above
-    zero means stop and report what the table holds. A lookup that does not
-    answer is recorded as 'could not check': nothing here concludes that a
+    One call does the whole list, several references side by side, and may take
+    a few minutes on a long one. References whose lookups did not answer are
+    looked up again after a short pause, twice at most. A lookup that never
+    answers is recorded as 'could not check': nothing here concludes that a
     cited work does not exist unless the DOI resolver has no handle for the
     printed DOI.
 
-    When every row left is waiting out that gap, this call waits with them —
-    but only if the gap ends inside the run's own wall clock, and it may
-    therefore take minutes to answer. If the gap does not fit, it comes back
-    at once with ``remaining`` above zero and ``unchecked_reason`` saying why
-    those rows were left unchecked rather than answered. Put that reason in
-    the citations summary: "could not be checked" on its own reads as the
-    indexes having been asked and having failed.
+    ``remaining`` above zero means the stage stopped early, and
+    ``unchecked_reason`` says why. Put that reason in the citations summary:
+    "could not be checked" on its own reads as the indexes having been asked
+    and having failed.
 
     One of these calls runs at a time. A second call made while the first is
-    still looking rows up or still waiting does nothing at all and says so:
-    wait for the first call's answer instead of issuing two.
+    still looking rows up does nothing at all and says so: wait for the first
+    call's answer instead of issuing two.
     """
     run = current()
     if not secrets.compare_digest(str(recorder_key or ''), run.recorder_key):
@@ -5264,25 +5242,20 @@ async def resolve_citations(recorder_key: str, limit: int = 15) -> dict:
                          'citation table as it stood. No reference was looked up and nothing '
                          'was stored: the ledger is closed. A further round of lookups is a '
                          'fresh run over the revised manuscript.', status=run.status)
-    if type(limit) is not int or limit < 0:
-        return rejection('Resolve a whole number of references, or 0 for every one left.')
-    # One pass at a time. Two passes over the same owed rows would fetch every
-    # row twice and burn two of its three attempts for one answer, and the
-    # lookup receipts are a read-modify-write of one file. The check and the set
-    # are both here, with no `await` between them, so they cannot interleave:
-    # every tool call is a task on one event loop and only an `await` hands it
-    # over. This is also what keeps `Lookups._record` to one writer.
+    # One call at a time. Two over the same owed rows would burn two of a row's
+    # three attempts for one answer. The check and the set are both here, with
+    # no `await` between them, so they cannot interleave: every tool call is a
+    # task on one event loop and only an `await` hands it over.
     if run.resolving:
-        return rejection('A resolve_citations call is already running: it is doing the lookups, '
-                         'or waiting out the retry gap for rows that are owed another attempt. '
+        return rejection('A resolve_citations call is already running and is doing the lookups. '
                          'Do not call it again until that call returns — this call did nothing. '
                          'Wait for the answer it will give you.', already_resolving=True)
     # This is the one tool in this server that is a coroutine, and the wait is
     # why. FastMCP calls a sync tool inline on the event loop (mcp 1.29.1,
     # `fastmcp/utilities/func_metadata.py`: `return await fn(...)` if the tool
     # is async, `return fn(...)` if it is not), and the lowlevel server starts
-    # every request as a task on that one loop. A `time.sleep` inside a sync
-    # tool therefore stops the whole session for the length of the gap — every
+    # every request as a task on that one loop. Lookups made inside a sync
+    # tool would therefore stop the whole session until they were done — every
     # reviewer, every citation worker, the editor — and `stop` below could
     # never become true, because the `mark_blocked` call that would flip it
     # cannot run either. So the pass goes to a worker thread and the loop stays
@@ -5290,27 +5263,23 @@ async def resolve_citations(recorder_key: str, limit: int = 15) -> dict:
     # locked; `run` itself is only ever read from it (`run.status`), and the
     # heartbeat that writes `progress.json` is handed back to this loop.
     def heartbeat():
-        # Called from the worker thread, between slices of a wait and after
-        # each pass. `run.write_progress` reads the run's dicts and the ledger,
+        # Called from the worker thread `resolve` itself runs on, never from
+        # its pool of lookups: only that thread was started by this loop and
+        # can hand work back to it. `run.write_progress` reads the run's dicts and the ledger,
         # so it runs here, on the loop, not in the worker. It is never called
         # while the ledger lock is held — that would be this thread waiting on
         # the loop while the loop waits on this thread.
         anyio.from_thread.run_sync(run.write_progress)
 
-    # The run's own wall clock decides whether this call waits a retry gap out
-    # or reports it. `stop` is asked between slices of that wait, so a run that
-    # is marked blocked or written up underneath it stops waiting at once
-    # instead of holding this call open for the rest of the gap.
-    patience = citation_ledger.Patience(deadline=run_deadline(),
-                                        stop=lambda: run.status != 'running',
-                                        tick=heartbeat)
     lookups = run.citation_lookups()
     run.resolving = True
     failed = None
     try:
         progress = await anyio.to_thread.run_sync(
-            functools.partial(citation_ledger.resolve, run.citations, lookups, limit=limit,
-                              patience=patience))
+            # `stop` is asked between rows and through a pause, so a run that is
+            # marked blocked underneath this call does not hold it open.
+            functools.partial(citation_ledger.resolve, run.citations, lookups,
+                              stop=lambda: run.status != 'running', tick=heartbeat))
     except (OSError, ValueError) as exc:
         # Held, not answered yet. A pass that raised is still a pass that ran:
         # it wrote ledger rows and receipts before it failed, and the rejection
@@ -5353,8 +5322,8 @@ async def resolve_citations(recorder_key: str, limit: int = 15) -> dict:
         return rejection('The citation ledger could not be resolved: ' + failed
                          + '. The stage is open and the run is still running, so the references '
                            'this pass did not reach are owed another call, not written off.')
-    remaining, wait = progress['remaining'], progress.get('retry_after') or 0
-    if remaining and not progress.get('hosts_reached', True):
+    remaining = progress['remaining']
+    if remaining and not progress['hosts_reached']:
         # No network, and the rows know it: every request this run made failed
         # to reach a host. Another call would spend the same seconds on the
         # same silence, so the lane stops here and the summary says the rows
@@ -5365,21 +5334,10 @@ async def resolve_citations(recorder_key: str, limit: int = 15) -> dict:
                + '. Do not call again: there is no network for it. Report those rows as not '
                  'checked, and say in the summary that the lookups could not be reached, so '
                  'nothing here is evidence about those works.')
-    elif remaining and wait and progress.get('budget_spent'):
-        nxt = (str(remaining) + ' reference(s) are owed another lookup and are still waiting out '
-               'the retry wait: ' + (progress.get('unchecked_reason')
-                                     or 'the earliest is due in ' + str(wait) + ' seconds')
-               + '. This call waited as long as one call may. Call again to take that wait back '
-                 'up if the run has the time, and otherwise report that remaining as it is.')
-    elif remaining and wait:
-        nxt = (str(remaining) + ' reference(s) are owed another lookup and are waiting out the '
-               'retry wait: ' + (progress.get('unchecked_reason')
-                                 or 'the earliest is due in ' + str(wait) + ' seconds')
-               + '. Calling again now would do nothing: stop, report that remaining as it is, '
-                 'and say in the summary that those rows are unchecked rather than answered.')
     elif remaining:
-        nxt = ('Call resolve_citations again: ' + str(remaining) + ' references have not been '
-               'looked up yet.')
+        nxt = (str(remaining) + ' reference(s) are still owed a lookup: '
+               + (progress.get('unchecked_reason') or '')
+               + '. Report those rows as not checked rather than answered.')
     else:
         nxt = 'Every reference is looked up. The citation workers may claim their batches.'
     return {**progress, 'ledger': citation_ledger.LEDGER_PATH, 'next': nxt}

@@ -56,9 +56,9 @@ from . import server as srv
 TOOL_PREFIX = 'mcp__peerreview__'
 #: How long a caller waits for the serving thread to come up, in seconds.
 READY = 30.0
-#: How long an in-process call to the one asynchronous tool may take. It walks
-#: the reference list over the network in batches and is given the same ceiling
-#: a stage gets, not a request's.
+#: How long an in-process call to the one asynchronous tool may take. One call
+#: looks the whole reference list up over the network, at a second or so a
+#: reference, so it is given the same ceiling a stage gets, not a request's.
 ASYNC_TIMEOUT = 1800.0
 
 TOOLS = {tool.__name__: tool for tool in srv.TOOLS}

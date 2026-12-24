@@ -525,15 +525,11 @@ def conduct(panel_class, review_dir, request, budget, runner, directory=None, wa
         service.stop()
 
 
-def settle_run(wall_timeout):
-    """Put this run's deadline and Claude Code's version where the tools look.
+def settle_run():
+    """Put Claude Code's version where the provenance looks for it.
 
-    Both are read from the environment by code that cannot see this function:
-    ``server.run_deadline`` for a tool deciding whether it has time to wait,
-    and the provenance for the version. In-process now, so they are set here
-    rather than passed into a child.
+    It is read from the environment by code that cannot see this function.
     """
-    os.environ['PEERREVIEW_RUN_DEADLINE'] = f'{time.time() + float(wall_timeout):.0f}'
     version = claude_version()
     if version:
         os.environ['PEERREVIEW_CLAUDE_VERSION'] = version
@@ -675,7 +671,7 @@ def review(pdf, out, reviewers=3, arm=DEFAULT_ARM, literature_cutoff=None, track
     review_dir.mkdir(parents=True, exist_ok=True)
     supersede(review_dir)
 
-    settle_run(wall_timeout)
+    settle_run()
     budget = orchestrator.Budget(per_agent_tokens, per_run_tokens, wall_timeout)
     request = {
         'pdf': str(source),
@@ -931,7 +927,7 @@ def check_fixes(pdf, out, problems, per_agent_tokens=FIX_PER_AGENT_TOKENS,
     supersede(review_dir)
 
     checked = min(len(rows), MAX_FIX_CHECKS)
-    settle_run(wall_timeout)
+    settle_run()
     budget = orchestrator.Budget(per_agent_tokens, per_run_tokens, wall_timeout)
     request = {
         'pdf': str(source),

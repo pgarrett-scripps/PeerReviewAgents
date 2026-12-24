@@ -1097,8 +1097,8 @@ def scripted_review(paper, folder, scripts=None, *, title='', supplements=None,
     make — the citation ledger's reference lookups, a reviewer's
     ``fetch_source`` — fails the way it fails on a machine with no route out,
     and no socket is opened. An arm that runs the citations lane
-    (``full-two-track``) then reaches the end of that lane in seconds rather
-    than waiting out the retry gaps between attempts, and the folder says the
+    (``full-two-track``) then reaches the end of that lane at once, with no
+    retries, because there is nobody to ask again, and the folder says the
     references are unchecked because nothing could be reached:
     ``citations/stages.json`` carries ``hosts_reached: false`` and the reason
     under ``unchecked_reason``, and the ledger's problem lines say it in words.

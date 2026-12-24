@@ -1530,8 +1530,12 @@ firewall dropping the lookups. That is the one case where the rows owed an
 attempt are not worth another call: there is no network to make it on, the
 references are *not checked* rather than checked and absent, and
 `read_run`'s citation `problems` says so. It is also the one case where the
-lane does not wait the retry gap out, so a run offline answers in seconds
-instead of holding a review open for ten minutes to report it.
+lane does not pause and ask again, so a run offline answers at once. Otherwise
+one `resolve_citations` call looks up the whole list, side by side within each
+host's published limits, and asks again for the rows that got no answer: twice
+at most, after 15 seconds or the host's own `Retry-After` up to 30, so never
+more than a minute of `waited` in all. A row still unanswered then is `could
+not check`, with what each request answered, and `remaining` does not count it.
 `tests/test_ledger_consumer_surface.py` builds its fixtures exactly this way
 and is the worked example to copy.
 
@@ -2532,7 +2536,7 @@ answer is still released by `mark_blocked`.
 
 Cancelling the `resolve_citations` request does not stop the pass. A client that
 sends `notifications/cancelled` is answered nothing and stops waiting, but the
-lookups are in a worker thread that runs to the end of the slice it was given:
+lookups are in a worker thread that runs to the end of the reference list:
 the ledger and `progress.json` keep growing after the client has given up, and
 `write_review` is refused with `resolving: true` until that pass ends. The
 session itself survives the cancellation — every later call on it is served — so

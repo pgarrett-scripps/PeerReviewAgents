@@ -11,6 +11,19 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The reference lookups run side by side, and no longer wait five minutes to
+  ask again.** Different indexes are asked at the same time, and each one within
+  its own published limits: one Crossref request at a time, its searches a
+  second apart. The limits hold for the whole process, so a reviewer's own
+  lookups count too. A reference that got no answer is asked for again after 15
+  seconds, or the host's own `Retry-After` up to 30, twice at most, and is then
+  recorded as could not be checked with the reason. A 33-reference list that
+  took 496 seconds took 126, with the same answers.
+- **One `resolve_citations` call does the whole list.** Its `limit` argument is
+  gone, and so are `retry_after` and `retry_wait` from its answer and the
+  `PEERREVIEW_RUN_DEADLINE` variable that bounded the old wait. `remaining` is
+  above zero only when no host could be reached or the run ended first, and
+  `unchecked_reason` says which.
 - **The editor reads every finding, and the server holds it to that.**
   `list_findings` answered with one result that a large run made longer than
   Claude Code passes on, so an editor could group findings it had never read.
@@ -30,8 +43,9 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - **The other answers that grow with the paper, the code or the findings are held
   to the same limit.** `citation_rows` and `list_code` come in parts, and
   `citation_rows` has no `omitted`, because no row is left out.
-  `claim_citation_batch` claims only the rows it can hand over whole. `method_claims` and `fix_queue` say how many are `waiting` for the
-  next call. The lists in the Read stage's answers, `claim_agent`,
+  `claim_citation_batch` claims only the rows it can hand over whole.
+  `method_claims` and `fix_queue` say how many are `waiting` for the next call.
+  The lists in the Read stage's answers, `claim_agent`,
   `inspect_results`, `search_code` and refusals stop at what fits and say how
   much they left out. A finding, a report, a code verdict or a fix-check problem
   too long to serve whole is refused when it is submitted.
