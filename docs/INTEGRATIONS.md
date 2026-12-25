@@ -65,11 +65,11 @@ a third model:
 ```bash
 peerreview review manuscript.pdf run-output --reviewers 2 \
     --reviewer-models sonnet,opus \
-    --specialist-model sonnet --editor-model fable
+    --specialist-model sonnet --editor-model opus
 ```
 
 Those are the defaults — `--reviewers 2`, `--reviewer-models sonnet,opus`,
-`--specialist-model claude-sonnet-5-6`, `--editor-model claude-fable-5-2`. The
+`--specialist-model claude-sonnet-5-6`, `--editor-model claude-opus-5-6`. The
 recorder slot has no model of its own: its work is done in the command's own
 process. Each flag takes one of the four models this
 version knows — `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5` and

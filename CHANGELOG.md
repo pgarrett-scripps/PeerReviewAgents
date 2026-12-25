@@ -11,9 +11,19 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The default editor is `claude-opus-5-6`, not `claude-fable-5-2`.** Fable is
+  still there with `--editor-model fable`, and no other role changes. A folder
+  whose run was planned with the old default is refused rather than resumed with
+  the new one, so pass `--editor-model fable` to go on with it.
+- **The editor is asked to group small faults.** Minor findings the authors
+  would fix in one go are one issue: presentation faults in the same figure or
+  table, and missing reporting details of the same kind, such as versions, seeds
+  and settings. The statement names each fault. It does not apply to major or
+  moderate issues, and it is the editor's judgement: no code merges anything.
+  This rule has not been tried with a model.
 - **The default panel is two general reviewers, not three:**
   `claude-sonnet-5-6` and `claude-opus-5-6`. The Haiku general reviewer is gone.
-  The six specialists, the citation workers and the editor are as they were, and
+  The six specialists and the citation workers are as they were, and
   a caller can still ask for another count or other models.
 - **The report opens with the problems that matter.** `REVIEW.md` and
   `REVIEW.txt` start with the verdict and a short list of the top issues, then
@@ -212,10 +222,10 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - **The default Sonnet and Opus are 5.6.** `sonnet` means `claude-sonnet-5-6`
   and `opus` means `claude-opus-5-6`: for the core reviewers, the specialists,
   the reader and the agent files. The citation workers stay on
-  `claude-haiku-5-5` and the editor on `claude-fable-5-2`. The 5.5 ids of
-  Sonnet and Opus are gone with no alias kept: asking for one by its full name
-  is refused as a model this version does not know, and a folder whose run was
-  planned on them is refused rather than resumed on the new ones.
+  `claude-haiku-5-5`. The 5.5 ids of Sonnet and Opus are gone with no alias
+  kept: asking for one by its full name is refused as a model this version does
+  not know, and a folder whose run was planned on them is refused rather than
+  resumed on the new ones.
 
 ### Added
 

@@ -124,7 +124,7 @@ the review's options:
 | `--reviewers` | `2` | Core reviewers, 1 to 8. They never see each other's findings |
 | `--reviewer-models` | `sonnet,opus` | Ordered; reviewer *i* takes the *i*-th, wrapping round. The one flag that also takes [an OpenAI model](docs/INTEGRATIONS.md#a-core-reviewer-on-an-openai-model) |
 | `--specialist-model` | `claude-sonnet-5-6` | Every specialist |
-| `--editor-model` | `claude-fable-5-2` | The editor in chief |
+| `--editor-model` | `claude-opus-5-6` | The editor in chief |
 | `--arm` | `full-two-track` | Which agents run and in what order; see [`docs/study-arms.md`](docs/study-arms.md) |
 | `--track` | all six | Repeatable; limits the specialist tracks (used by `draft-check`) |
 | `--citation-workers` | `4` | Workers judging in-text citations against the resolved sources, 0 to 12; only where the `citations` track runs |
@@ -225,7 +225,8 @@ leaves the run `blocked`: that is an outcome recorded in `runtime.json` and
   required to do. Each brief names the other five lanes as not its own, so a
   defect is filed once rather than by whoever noticed it first.
 - **The issue is the unit.** The editor groups the findings into issues — one
-  problem, one issue, its findings kept inside it as evidence — gives each a
+  problem, one issue, its findings kept inside it as evidence, with minor faults
+  the authors would fix in one go counted as one problem — gives each a
   severity, a category, a rank and a one-paragraph statement, and must rule by
   name on every specialist escalation. Nothing is capped and nothing is hidden:
   the major and moderate issues are the required changes in rank order, the
