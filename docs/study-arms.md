@@ -238,8 +238,11 @@ review with no specialist in the plan is a flag that did nothing.
   was observed running. An arm comparison that also changes a model is two
   differences, which is why [Models](#models) says to pin them.
 - **The transport.** Every arm runs in a headless Claude Code session on a
-  subscription login. There is no provider flag and no API-key path: 0.9
-  deleted the Codex provider outright.
+  subscription login. There is no provider flag and no API-key path. The one
+  exception is a core reviewer given
+  [an OpenAI model](INTEGRATIONS.md#a-core-reviewer-on-an-openai-model), which
+  runs through the Codex CLI: an arm comparison that mixes the two differs in
+  its transport as well as its model.
 - **The budgets.** `--per-agent-tokens`, `--per-run-tokens` and `--timeout`
   exist, but they are ceilings that block a run, not an allowance an arm
   varies. A run that hits one is `blocked` and says so.

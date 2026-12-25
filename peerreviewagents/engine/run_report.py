@@ -34,8 +34,8 @@ NOTICE = ('This review was generated automatically. Exact quotations and issue a
 #: ones only to bring a shorter list up to the second number.
 TOP_ISSUES = 10
 TOP_ISSUES_WANTED = 5
-AGENT_COLUMNS = ('Agent', 'Model asked', 'Model ran', 'Server calls', 'Session calls',
-                 'Tokens', 'State')
+AGENT_COLUMNS = ('Agent', 'Run by', 'Model asked', 'Model ran', 'Server calls',
+                 'Session calls', 'Tokens', 'State')
 # What makes a folder a run folder, for a run that stopped before the server
 # wrote its protocol: the starter's own files, and the server's first ones.
 RUN_FILES = ('protocol.json', 'progress.json', 'runtime.json', 'startup.json', 'findings.jsonl')
@@ -144,6 +144,14 @@ def _tokens(runtime, usage):
     return text + '; some usage is unknown' if usage.get('unknown') else text
 
 
+def _codex_version(runtime):
+    """The Codex version, for a run that had a reviewer to run in it."""
+    programs = runtime.get('programs')
+    if not isinstance(programs, dict) or 'codex' not in programs:
+        return None
+    return programs['codex'] or 'version not known'
+
+
 def _agent_label(row):
     attempt = row.get('attempt') or 1
     return row['slot'] if attempt == 1 else f"{row['slot']}#{attempt}"
@@ -168,12 +176,16 @@ def _agent_table(agents):
     is here to show.
 
     ``Server calls`` is what the server served that agent, which is the count
-    the ledger bounds. ``Session calls`` is every tool call Claude Code saw it
+    the ledger bounds. ``Session calls`` is every tool call the session saw it
     make, which is larger and is the session's count rather than the server's.
+
+    ``Run by`` is the program that ran the agent, as the runner recorded it. A
+    folder from before it was recorded says ``not recorded``.
     """
     if not agents:
         return []
     body = [[_agent_label(row),
+             row.get('program') or 'not recorded',
              row.get('assigned_model') or 'not recorded',
              row.get('model') or 'not recorded',
              row.get('tool_calls') if row.get('tool_calls') is not None else '—',
@@ -851,6 +863,7 @@ def report_blocks(run, workspace=None):
               ('Tokens', _tokens(runtime, usage)),
               ('Wall time', _duration(runtime.get('wall_seconds'))),
               ('Claude Code', runtime.get('claude_code_version')),
+              ('Codex', _codex_version(runtime)),
               # The folder's own name, not the path to it. REVIEW.md is handed
               # to authors and editors, and the absolute path names the home
               # directory of whoever ran the review — which is neither theirs

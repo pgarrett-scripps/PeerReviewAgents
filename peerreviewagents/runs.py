@@ -477,10 +477,11 @@ def _code_hashes(value, problems):
 
 
 def _provider(protocol, problems):
-    """What ran the review — ``claude-code`` for every run this version writes.
+    """What the run was planned on — ``claude-code`` for every run this version writes.
 
     It is in the protocol rather than inferred, so a folder written by another
-    provider reads as that provider instead of as this one.
+    provider reads as that provider instead of as this one. It is one word for
+    the run: which program ran each agent is that agent's own ``program``.
     """
     value = protocol.get('provider')
     if value is None:
@@ -1140,7 +1141,8 @@ def read_run(path):
     ``identity``
         What was reviewed and what reviewed it: paper id, source hash, PDF
         path, arm, versions, ``provider`` — ``claude-code`` for every run this
-        version writes — and ``code_hashes``, the manifest's digest of each
+        version writes, with each agent's own ``program`` in ``agents`` — and
+        ``code_hashes``, the manifest's digest of each
         plugin and engine file the run was served by, empty for a run that
         stopped before the manuscript was imported. ``models`` is which model
         each slot was asked to run and ``reviewer_models`` the ordered list the
@@ -1454,6 +1456,7 @@ def read_run(path):
                     'per_agent_token_ceiling': runtime.get('per_agent_token_ceiling'),
                     'per_run_token_ceiling': runtime.get('per_run_token_ceiling'),
                     'claude_code_version': runtime.get('claude_code_version'),
+                    'programs': runtime.get('programs') or {},
                     'recorded': runtime.get('recorded')},
         'agents': agents,
         'usage': usage,
@@ -1636,6 +1639,7 @@ def read_fix_check(path):
                     'per_agent_token_ceiling': runtime.get('per_agent_token_ceiling'),
                     'per_run_token_ceiling': runtime.get('per_run_token_ceiling'),
                     'claude_code_version': runtime.get('claude_code_version'),
+                    'programs': runtime.get('programs') or {},
                     'recorded': runtime.get('recorded')},
         'agents': agents,
         'usage': observed_usage(review, on_problem=file_problems.append),

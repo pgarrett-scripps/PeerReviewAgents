@@ -26,6 +26,9 @@ budgets and the files.
 - The standalone Claude Code CLI, signed in to a subscription, with `claude` on
   `PATH`. Claude Desktop alone does not install it; see
   [the quickstart](https://code.claude.com/docs/en/quickstart).
+- The Codex CLI, signed in, only for a run that asks for
+  [a core reviewer on an OpenAI model](#a-core-reviewer-on-an-openai-model).
+  No other run looks for it.
 - This package installed in any Python environment — a checkout or a wheel. The
   plugin ships inside it, and `peerreview review` serves the tools from the
   interpreter running the command, over loopback, for the length of that run.
@@ -84,6 +87,72 @@ it — Claude Code answers a model it may not run by quietly running another, so
 a run that asked for Opus could otherwise be recorded as an arm it was not.
 Availability is the `availableModels` allowlist in the settings files Claude
 Code reads, managed settings first.
+
+### A core reviewer on an OpenAI model
+
+**This has not been checked against a live model.** It was built from the Codex
+0.180.0 help, its published source and its offline commands, and tested against
+a stand-in that prints the same kind of output.
+
+```bash
+peerreview review manuscript.pdf run-output --reviewer-models sonnet,gpt-6.3-astra
+```
+
+A core reviewer whose model is an OpenAI one runs as a `codex exec` session.
+Every other agent, and every run that names no OpenAI model, runs on Claude
+Code exactly as before.
+
+- **Which ids.** `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6-astra`,
+  `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`,
+  `gpt-5.6-terra`, `gpt-5.6-luna` and `gpt-5.5`: the models Codex 0.180.0 lists
+  in `codex debug models --bundled`. The installed Codex is asked the same
+  question at start-up, and an id it does not list is refused. Being listed does
+  not mean your login may use it.
+- **Core reviewers only.** The reader, the specialists, the citation workers and
+  the editor are refused one before anything is written. The reader needs the
+  page images its tools return, and the Codex documentation does not say those
+  reach the model. A core reviewer that asks to see a page has the same gap: count
+  on it reading the text only.
+- **Other refusals at start-up.** Codex missing. A non-empty `AGENTS.md` or
+  `AGENTS.override.md` in the Codex home, because Codex gives that file to the
+  model whatever the flags say; sign in under a separate `CODEX_HOME` and run
+  with that. On Windows, a `codex.cmd` launcher: a batch file cannot carry the
+  instructions, so the native `codex.exe` is needed.
+
+What confines the session:
+
+- It starts in an empty folder that is thrown away, with a read-only sandbox,
+  approvals off, no user settings or rules, and an environment built from a
+  named list with no API key in it.
+- The shell, image viewer, web search, sub-agents, memories, apps, browser,
+  computer use, image generation, hooks, goals and plugins are switched off.
+- Codex has no setting that removes its file-editing tool, so the run gives it a
+  copy of its own model catalog with that tool left out.
+- Only this run's tool server is configured, only the reviewer's own tools are
+  enabled on it, and the session is told to fail if the server does not start.
+- **The output is watched as well.** A command, a file change, a web search, a
+  sub-agent or another server's tool stops that agent and fails it. That
+  *detects* a built-in; it does not prevent one. Codex reports a file change only
+  once it has happened.
+- Codex's own `exec` and `wait`, which run the small scripts it calls tools
+  from, and its three readers of tool-server resources cannot be removed.
+
+What a Codex reviewer does not give you:
+
+- **The model that ran.** Nothing in the output names it, so `model` is empty
+  and the report's "unverified" line lists that reviewer. The plan is never
+  copied in.
+- **A token ceiling that stops it.** Codex reports its usage once, when the turn
+  ends, so `--per-agent-tokens` cannot stop a session midway and there is no turn
+  cap either. `--timeout` is what bounds it, and a session stopped that way
+  reports no tokens at all, so the run total is short by what it spent.
+- **A documented meaning for the token counts.** Cached input is taken to be part
+  of the input, and reasoning part of the output. Both are assumptions.
+
+An answer from a session that never once reached the tool server is a failure,
+not a clean paper. There is no fallback to another model.
+
+### Citation workers, and what a run records
 
 The citation workers are the one slot kind with its own count as well as its
 own model: `--citation-workers N` (0 to 12, default 4) and
@@ -1116,9 +1185,11 @@ itself:
   engine and plugin file that served the run, so two runs of the same arm can
   be told apart when the plugin changed between them. `{}` for a run that
   stopped before `ingest` wrote one, or for a map that is damaged.
-- `identity['provider']` is what ran the review — `claude-code` for every run
-  this version writes, from `protocol.json` rather than inferred. `None` when
-  the protocol does not say.
+- `identity['provider']` is what the review runs on — `claude-code` for every
+  run this version writes, from `protocol.json` rather than inferred. `None` when
+  the protocol does not say. It is one word for the whole run: each row of
+  `agents` has a `program`, `claude-code` or `codex`, for what ran that agent,
+  and `runtime['programs']` has their versions.
 - `startup` is `{'probe': ..., 'problems': [...]}` from `startup.json`:
   `problems` is what a run that could not begin was stopped over, and `probe`
   is the harness's own start-up event from a 0.9 folder that probed for one —
@@ -1135,9 +1206,9 @@ with and `identity['reviewer_models']` is the ordered list the core reviewers
 were drawn from; each row of `agents` carries `assigned_model`, the plan, beside
 the `model` its session was seen running. The observation is Claude Code's own
 account, read from the session's output; what an agent says it is running is
-never recorded. The two are never merged and neither stands in for the other:
-`model` is empty when the output named no model, and it never falls back to
-`assigned_model`. A slot that ran more than one model, over a retry or within
+never recorded. Codex's output names no model, so a reviewer it ran has none.
+The two are never merged and neither stands in for the other: `model` is empty
+when the output named no model, and it never falls back to `assigned_model`. A slot that ran more than one model, over a retry or within
 one session, is recorded as the one that was not assigned.
 `identity['models']` and `identity['reviewer_models']` are empty for a run
 written before 0.9.0, which recorded no models at all — empty means *not
@@ -2464,14 +2535,16 @@ folder.
 - PDF conversion, the ledger, the run files and the reports are local.
 - The Claude Code session receives the manuscript text and page images it is
   asked for, through its normal authenticated subscription service.
+- A core reviewer you put on an OpenAI model sends the manuscript text it reads
+  to OpenAI, through your Codex login. No other run sends anything there.
 - PeerReviewAgents adds no telemetry, no remote storage, no account and no
   billing of its own.
 - Literature and identifier lookups are live HTTP requests to public scholarly
   services, bounded by a per-run external-request budget, and removed entirely
   from the `manuscript-only` arm. Every lookup is recorded with the identity it
   resolved.
-- There is no API key and no API-backed provider: the review runs only on a
-  signed-in `claude` CLI.
+- There is no API key and no API-backed provider: the review runs on a signed-in
+  `claude` CLI, and on a signed-in `codex` one for a reviewer you put there.
 
 ## Troubleshooting
 

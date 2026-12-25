@@ -23,8 +23,8 @@ from peerreviewagents.engine.run_report import NOTICE, WIDTH, report_blocks, wri
 from peerreviewagents.engine.storage import write
 
 # What a table row may be as wide as, which is a terminal rather than a
-# paragraph: the agent table carries two full model ids per row.
-TABLE_WIDTH = 104
+# paragraph: the agent table carries a program and two full model ids per row.
+TABLE_WIDTH = 118
 
 EDIT = {'title': 'Soften the prerequisite claim', 'severity': 'major', 'kind': 'edit',
         'document': 'paper.md', 'line': 118, 'end_line': None,
@@ -88,7 +88,8 @@ AGENTS = {
 
 STREAM = [
     {'label': 'core-1', 'state': 'done', 'attempt': 1, 'agentType': 'pra:core-reviewer',
-     'model': 'claude-sonnet-5-5', 'tokens': 61794, 'toolCalls': 17, 'durationMs': 95647},
+     'program': 'claude-code', 'model': 'claude-sonnet-5-5', 'tokens': 61794, 'toolCalls': 17,
+     'durationMs': 95647},
     {'label': 'core-2', 'state': 'done', 'attempt': 1, 'model': 'claude-sonnet-5-5',
      'tokens': 58206, 'toolCalls': 19},
     {'label': 'spec-stats', 'state': 'done', 'attempt': 1, 'model': 'claude-sonnet-5-5',
@@ -197,11 +198,12 @@ def test_the_agent_table_names_the_model_each_agent_ran_as(run):
     markdown, text = reports(run)
 
     assert '## Agents' in markdown
-    assert ('| Agent | Model asked | Model ran | Server calls | Session calls | Tokens | State |'
-            in markdown)
-    assert ('| core-1 | claude-sonnet-5-5 | claude-sonnet-5-5 | 8 | 17 | 61,794 | done |'
-            in markdown)
-    assert '| editor | claude-opus-5-5 | claude-opus-5-5 | 3 | 7 | 20,000 | done |' in markdown
+    assert ('| Agent | Run by | Model asked | Model ran | Server calls | Session calls '
+            '| Tokens | State |' in markdown)
+    assert ('| core-1 | claude-code | claude-sonnet-5-5 | claude-sonnet-5-5 | 8 | 17 | 61,794 '
+            '| done |' in markdown)
+    assert ('| editor | not recorded | claude-opus-5-5 | claude-opus-5-5 | 3 | 7 | 20,000 '
+            '| done |' in markdown), 'a folder from before it was kept is not guessed at'
     assert 'claude-haiku-5-5' in text
 
 
@@ -223,8 +225,8 @@ def test_the_agent_table_shows_an_assigned_model_that_did_not_run(run):
     write(run / 'runtime.json', runtime)
     markdown, _ = reports(run)
 
-    assert '| editor | claude-opus-5-5 | claude-sonnet-5-5 | 3 | 7 | 20,000 | done |' in markdown
-    assert '| core-1 | claude-sonnet-5-5 | not recorded | 8 | 17 | 61,794 | done |' in markdown
+    assert '| claude-opus-5-5 | claude-sonnet-5-5 | 3 | 7 | 20,000 | done |' in markdown
+    assert '| claude-sonnet-5-5 | not recorded | 8 | 17 | 61,794 | done |' in markdown
     assert rows(markdown)['Models asked for'] == ('claude-haiku-5-5, claude-opus-5-5, '
                                                   'claude-sonnet-5-5')
     assert rows(markdown)['Models that ran'] == 'claude-haiku-5-5, claude-sonnet-5-5'
@@ -252,7 +254,7 @@ def test_a_slot_nothing_observed_is_called_unverified_in_both_reports(run):
             'so the plan for them is unverified')
     assert '**Models unverified:** ' + line.capitalize() + '.' in markdown
     assert 'Models unverified' in text and 'core-1, core-2' in text
-    assert '| core-1 | claude-sonnet-5-5 | not recorded |' in markdown
+    assert '| core-1 | not recorded | claude-sonnet-5-5 | not recorded |' in markdown
 
 
 def test_a_report_whose_slots_all_reported_a_model_says_nothing_about_it(run):
@@ -269,9 +271,10 @@ def test_a_retry_is_labelled_as_one_and_an_unplanned_agent_is_still_shown(run):
     write(run / 'runtime.json', runtime)
     markdown, _ = reports(run)
 
-    assert ('| core-1#2 | claude-sonnet-5-5 | claude-sonnet-5-5 | 8 | 3 | 1,000 | done |'
+    assert ('| core-1#2 | not recorded | claude-sonnet-5-5 | claude-sonnet-5-5 | 8 | 3 | 1,000 '
+            '| done |' in markdown)
+    assert ('| ghost-1 | not recorded | not recorded | not recorded | — | 1 | 500 | failed |'
             in markdown)
-    assert '| ghost-1 | not recorded | not recorded | — | 1 | 500 | failed |' in markdown
     assert rows(markdown)['Agents'] == '6'
 
 

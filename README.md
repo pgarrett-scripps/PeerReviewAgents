@@ -9,7 +9,9 @@ and runs the `pra` plugin over it: several core reviewers and six specialist
 tracks — seven where you pass the code behind the paper —
 work the paper in parallel and in isolation, then an editor pools what they
 found into one package with a decision and a reason for every finding. There is
-no API key — the models run on your signed-in Claude Code login.
+no API key — the models run on your signed-in Claude Code login. A core
+reviewer can be an OpenAI model instead, through a signed-in Codex CLI, if you
+[ask for one](docs/INTEGRATIONS.md#a-core-reviewer-on-an-openai-model).
 
 Every finding carries the exact quotation it rests on and the line of the
 manuscript that quotation is on. A finding whose quote does not match the
@@ -120,7 +122,7 @@ the review's options:
 | Flag | Default | What it changes |
 | --- | --- | --- |
 | `--reviewers` | `2` | Core reviewers, 1 to 8. They never see each other's findings |
-| `--reviewer-models` | `sonnet,opus` | Ordered; reviewer *i* takes the *i*-th, wrapping round |
+| `--reviewer-models` | `sonnet,opus` | Ordered; reviewer *i* takes the *i*-th, wrapping round. The one flag that also takes [an OpenAI model](docs/INTEGRATIONS.md#a-core-reviewer-on-an-openai-model) |
 | `--specialist-model` | `claude-sonnet-5-6` | Every specialist |
 | `--editor-model` | `claude-fable-5-2` | The editor in chief |
 | `--arm` | `full-two-track` | Which agents run and in what order; see [`docs/study-arms.md`](docs/study-arms.md) |
@@ -129,7 +131,7 @@ the review's options:
 | `--citation-worker-model` | `claude-haiku-5-5` | Every citation worker |
 | `--code` | none | A folder or repository URL holding the code behind the paper: its text is snapshotted into the run folder and one more specialist reads the paper against it |
 | `--literature-cutoff` | today | Latest eligible publication date |
-| `--per-agent-tokens` | `3000000` | Per-agent ceiling on cumulative tokens, enforced from the session stream |
+| `--per-agent-tokens` | `3000000` | Per-agent ceiling on cumulative tokens, enforced from the session stream. It cannot stop a Codex session midway |
 | `--per-run-tokens` | `30000000` | Per-run ceiling on cumulative tokens |
 | `--timeout` | `5400` | Wall-clock limit in seconds |
 | `--plugin-dir` | the checkout's | Override the folder the plugin is loaded from |
@@ -507,8 +509,8 @@ them:
 | `code` | whether code was reviewed beside the paper: `reviewed` is false for every run given none, and otherwise `kind` (`git-clone` or `folder`), `source`, `commit`, `branch`, `dirty`, the `snapshot` folder, `files_in_snapshot`, `files_skipped`, `truncated`, the snapshot's own `manifest`, what the data it lists came to — `data_listed`, `data_fetched`, `data_partial`, `data_refused`, `data_bytes` — and what a reviewer did with it: `files_opened`, `opened`, `searches` |
 | `code_check` | what the code lane's second pass answered, and `None` for a run given no code: `cap` (the most findings it is handed), `silent` (the lane never reported, so every finding stands as its reviewer filed it, which `checked: 0` alone cannot say), `checked`, `over_cap` (how many qualified past the cap and were left exactly as filed), `counts` per verdict, and `checks` — one row per answer, with the finding, the verdict (`confirmed`, `contradicted` or `not-shown`), the `code_evidence` verified against the snapshot or the `searches` behind a `not-shown`, and the `note` for the authors. A `contradicted` finding is in no issue and in no required change: it is here and in the review's thrown-out section |
 | `stages` | the stage ledger the run recorded, or `None`: `required`, `reported`, `missing`, and `missing` split in two — `silent` (stored nothing, filed nothing, so the run is blocked) and `missing_with_findings` (findings delivered and ruled on, no report filed, so the review is written and `note` names the gap) — plus `editor_trace`, what the editor's submission calls did and the last refusals it could not satisfy |
-| `runtime` | wall time, total tokens, rate limits, both token ceilings, the Claude Code version |
-| `agents` | one row per agent slot: role, track, `assigned_model` and the `model` Claude Code says answered, empty when it named none, tool calls, tokens, state |
+| `runtime` | wall time, total tokens, rate limits, both token ceilings, the Claude Code version, and `programs`, the version of each program that ran agents (`{}` for a run from before it was kept) |
+| `agents` | one row per agent slot: role, track, the `program` that ran it, `assigned_model` and the `model` that program says answered, empty when it named none (Codex never names one), tool calls, tokens, state |
 | `usage` | observed subscription tokens from the usage receipts, with `unknown` set if any receipt was unreadable |
 | `reports` | absolute paths to what exists — `REVIEW.md`, `REVIEW.txt`, `issues.json`, `editor-log.jsonl`, and `audits` keyed by track |
 | `startup` | what start-up recorded: `problems` — the lines a run that could not begin was stopped over — and `probe`, the harness's own init event from a 0.9 folder that probed one (`None` otherwise, or where it holds the wrong shape) |

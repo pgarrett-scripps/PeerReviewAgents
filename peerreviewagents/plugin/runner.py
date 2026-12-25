@@ -24,10 +24,12 @@ its ceiling has answered: the ending is ``ANSWERED`` and ``detail`` says it was
 stopped, because work that is finished is not thrown away for the sake of the
 event that normally reports it.
 
-Two runners live in the tree. :class:`ScriptedRunner` is here: it runs a Python
-function in place of a model, against the same tool list the real agent is
-confined to, which is how the whole panel is tested without spending a token.
-The Claude Code runner is in :mod:`peerreviewagents.plugin.claude_code`.
+:class:`ScriptedRunner` is here: it runs a Python function in place of a model,
+against the same tool list the real agent is confined to, which is how the
+whole panel is tested without spending a token. The two that start a program
+are :mod:`peerreviewagents.plugin.claude_code` and
+:mod:`peerreviewagents.plugin.codex`, and
+:mod:`peerreviewagents.plugin.routing` picks between them by the task's model.
 """
 
 from __future__ import annotations
@@ -136,6 +138,8 @@ class Outcome:
     #: The runner's raw record of the run, for the usage files. Never branched
     #: on, only written down.
     record: dict = field(default_factory=dict)
+    #: The program that ran this agent, as the run's records name it.
+    program: str = ''
 
     @property
     def closed(self):
@@ -179,6 +183,10 @@ class Runner:
     def describe(self):
         """One line for the run's provenance: what ran these agents."""
         return type(self).__name__
+
+    def programs(self):
+        """``{program: version}`` for every program this run's agents may use."""
+        return {}
 
 
 class Tools:
@@ -287,6 +295,11 @@ class ScriptedRunner(Runner):
         return self.scripts.get('*')
 
     def run(self, task):
+        outcome = self._played(task)
+        outcome.program = 'scripted'
+        return outcome
+
+    def _played(self, task):
         if self.missing:
             # The run should never reach here — a runner that cannot run
             # anything blocks the run at start-up — but a caller that drives

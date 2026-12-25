@@ -99,6 +99,8 @@ from .runner import ANSWERED, FAILED, OVER_BUDGET, SILENT, TIMED_OUT, Outcome, R
 from .service import TOOL_PREFIX
 
 BINARY = 'claude'
+#: What the run's records call this program.
+PROGRAM = 'claude-code'
 #: The tool that answers a ``--json-schema`` prompt. Not one of ours, and the
 #: one built-in every agent needs.
 ANSWER_TOOL = 'StructuredOutput'
@@ -308,6 +310,27 @@ def drain(stream, into):
         pass
 
 
+def end(child):
+    """Stop one session: asked first, killed if it will not go."""
+    try:
+        child.terminate()
+        child.wait(timeout=GRACE)
+    except (subprocess.TimeoutExpired, OSError):
+        try:
+            child.kill()
+        except OSError:
+            pass
+
+
+def keep(root, task, events):
+    """Write one agent's raw stream under *root*, and say where."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f'{task.label.replace("#", "-")}.json'
+    path.write_text(json.dumps(events, indent=1), encoding='utf-8')
+    return str(path)
+
+
 class ClaudeCodeRunner(Runner):
     """Runs each agent as its own headless Claude Code session."""
 
@@ -329,11 +352,21 @@ class ClaudeCodeRunner(Runner):
         ``availableModels`` allowlist leaves out. Asked before anything is
         written, because Claude Code substituting a model of its own choosing
         would leave the run recording an arm it did not run.
+
+        An OpenAI model is refused here for every slot: this runner has no way
+        to run one. The default runner sends those elsewhere and never asks.
         """
         if not executable(self.binary):
             return [MISSING_CLAUDE]
         assignment = models if isinstance(models, dict) else {'model': models}
-        return model_plan.problems(assignment, model_plan.allowlist())
+        return ([f'{slot} would run {model}, which Claude Code cannot run (no model was run)'
+                 for slot, model in assignment.items() if model_plan.is_openai(model)]
+                + model_plan.problems({slot: model for slot, model in assignment.items()
+                                       if not model_plan.is_openai(model)},
+                                      model_plan.allowlist()))
+
+    def programs(self):
+        return {PROGRAM: version(self.binary)}
 
     def describe(self):
         return f'claude-code {version(self.binary) or "(version unknown)"}'
@@ -393,10 +426,10 @@ class ClaudeCodeRunner(Runner):
 
     def run(self, task):
         if not task.address:
-            return Outcome(ending=FAILED,
+            return Outcome(ending=FAILED, program=PROGRAM,
                            detail='no tool server address was given to this agent')
         if not executable(self.binary):
-            return Outcome(ending=FAILED, detail=MISSING_CLAUDE)
+            return Outcome(ending=FAILED, program=PROGRAM, detail=MISSING_CLAUDE)
         # The working directory is empty and thrown away: there is nothing in
         # it to read even if the agent found a way to look, and no project
         # settings or CLAUDE.md to be found above it that is ours.
@@ -441,12 +474,12 @@ class ClaudeCodeRunner(Runner):
             if state['stop'] and open_stream:
                 break
         if state['stop']:
-            self._end(child)
+            end(child)
         else:
             try:
                 child.wait(timeout=GRACE)
             except subprocess.TimeoutExpired:
-                self._end(child)
+                end(child)
         return self._outcome(task, state, started, tail, events, directory)
 
     def _read(self, task, event, state):
@@ -560,16 +593,6 @@ class ClaudeCodeRunner(Runner):
                         f'{", ".join(seen["built_ins"])}')
         return '; '.join(said)
 
-    def _end(self, child):
-        try:
-            child.terminate()
-            child.wait(timeout=GRACE)
-        except (subprocess.TimeoutExpired, OSError):
-            try:
-                child.kill()
-            except OSError:
-                pass
-
     def _outcome(self, task, state, started, tail, events, directory):
         seconds = time.monotonic() - started
         result = state['result'] or {}
@@ -579,7 +602,7 @@ class ClaudeCodeRunner(Runner):
                                              'session_id')},
                   'rate_limits': list(state['limits'])}
         if self.keep_events and self.events_root:
-            record['events'] = self._keep(task, events)
+            record['events'] = keep(self.events_root, task, events)
         stop = state['stop']
         # The answer the `result` event carried, or — when there was no result,
         # because the session was stopped or died first — the last answer the
@@ -600,7 +623,8 @@ class ClaudeCodeRunner(Runner):
                   # Empty when the output named no model. The one we asked for
                   # is in the plan and is never written here as if seen.
                   'model': model_plan.observed_of(task.model, ran),
-                  'tool_calls': state['calls'], 'seconds': seconds, 'record': record}
+                  'tool_calls': state['calls'], 'seconds': seconds, 'record': record,
+                  'program': PROGRAM}
         if ending == ANSWERED:
             if note:
                 record['stopped'] = stop
@@ -656,10 +680,3 @@ class ClaudeCodeRunner(Runner):
         if not said and tail:
             said.append('stderr ended: ' + ''.join(tail[-6:]).strip()[:600])
         return '; '.join(said)
-
-    def _keep(self, task, events):
-        root = Path(self.events_root)
-        root.mkdir(parents=True, exist_ok=True)
-        path = root / f'{task.label.replace("#", "-")}.json'
-        path.write_text(json.dumps(events, indent=1), encoding='utf-8')
-        return str(path)
