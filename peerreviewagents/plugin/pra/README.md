@@ -46,6 +46,11 @@ run a model at all, and answers it before anything is written: Claude Code that
 is not installed is a run blocked at start-up with nothing spent, and a model
 the login may not run is refused with the flag that changes it.
 
+A core reviewer given an OpenAI model in `--reviewer-models` is started through
+the Codex CLI instead, confined as far as Codex allows. That has not been
+checked against a live model; what it does and does not guarantee is in
+`docs/INTEGRATIONS.md`.
+
 ## Arms
 
 | `--arm` | Core reviewers | Specialists | Editor | For |
@@ -115,7 +120,8 @@ login may run is yours to decide.
 
 Each agent is started with the full id it was assigned, and the run records it:
 `models` in `protocol.json`, `assigned_model` on each agent and each row of
-`reviewer_provenance`, beside the `model` Claude Code says answered. A slot that
+`reviewer_provenance`, beside the `model` Claude Code says answered (Codex names
+none, so a reviewer it ran is listed as unverified). A slot that
 ran any other model, another version of the same family included, is named in
 `problems` and the run is not publishable.
 

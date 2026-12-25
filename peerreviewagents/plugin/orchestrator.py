@@ -351,6 +351,8 @@ class Budget:
         slot, _, attempt = task.label.partition('#')
         row = {'label': task.label, 'slot': slot, 'attempt': int(attempt or 1),
                'agent': task.agent.name,
+               # Which program ran it, by the runner's own account.
+               'program': outcome.program or '',
                'observed_tokens': int(outcome.tokens or 0),
                **{key: int(value or 0) for key, value in (outcome.usage or {}).items()},
                'tool_calls': int(outcome.tool_calls or 0),

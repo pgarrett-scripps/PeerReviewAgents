@@ -249,6 +249,7 @@ def _merge(rows):
     state = [row.get('state') for row in rows if row.get('state')]
     endings = [row.get('ending') for row in rows if row.get('ending')]
     return {
+        'program': next((row['program'] for row in rows if row.get('program')), None),
         'model': next((row['model'] for row in rows if row.get('model')), None),
         'attempt': max((_attempt(row) for row in rows), default=1),
         'session_calls': _total(rows, 'toolCalls'),
@@ -288,7 +289,11 @@ def agent_rows(run, protocol=None, runtime=None, on_problem=None):
     Two call counts are kept apart on purpose. ``tool_calls`` is what the
     server itself served that slot, which is the number the ledger bounds;
     ``session_calls`` is every tool call the session saw the agent make, which
-    is larger and is Claude Code's count rather than the server's.
+    is larger and is the session's count rather than the server's.
+
+    ``program`` is what ran the agent — ``claude-code``, ``codex``, or
+    ``peerreview`` for the recorder, which is the command itself — as the
+    runner recorded it, and ``None`` in a folder from before it was kept.
 
     Two account of how it ended, for the same reason. ``state`` is the word
     every reader of these files already knows — ``done`` for a slot that
@@ -337,6 +342,7 @@ def agent_rows(run, protocol=None, runtime=None, on_problem=None):
         observed = _merge([spent.pop(label) for label in theirs]) if theirs else {}
         seen = [record.get('model'), *(name for label in theirs for name in ran[label])]
         rows.append({'slot': slot, 'role': record.get('role'), 'track': record.get('track'),
+                     'program': observed.get('program'),
                      'model': observed_of(record.get('assigned_model'), seen) or None,
                      'assigned_model': record.get('assigned_model'),
                      'attempt': observed.get('attempt') or record.get('attempt') or 1,
@@ -352,7 +358,8 @@ def agent_rows(run, protocol=None, runtime=None, on_problem=None):
     # discrepancy, so it is shown rather than dropped to make the table tidy.
     for slot, observed in sorted(spent.items()):
         merged = _merge([observed])
-        rows.append({'slot': slot, 'role': None, 'track': None, 'model': merged.get('model'),
+        rows.append({'slot': slot, 'role': None, 'track': None,
+                     'program': merged.get('program'), 'model': merged.get('model'),
                      'assigned_model': None,
                      'attempt': merged.get('attempt') or 1, 'tool_calls': None,
                      'session_calls': merged.get('session_calls'),

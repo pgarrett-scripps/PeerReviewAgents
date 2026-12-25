@@ -10,7 +10,9 @@ place that decides which:
   ``claude-sonnet-5-6, claude-opus-5-6``, so one reviewer is Sonnet, the
   default two are Sonnet and Opus, and a third starts the list again.
   ``revision-1`` is ``core-1`` revising its own findings, so it takes
-  ``core-1``'s model and never a different one.
+  ``core-1``'s model and never a different one. This is the one role that may
+  also be given an OpenAI model (:data:`OPENAI`), which the Codex CLI runs.
+  None is in the default list.
 * **Specialists** are one model, ``claude-sonnet-5-6``.
 * **The editor** is ``claude-fable-5-2``.
 * **The recorder** has no model and is not in here at all: it is a slot in the
@@ -68,6 +70,15 @@ ALIASES = {
 }
 #: Every model this plugin knows how to ask for by its full name.
 KNOWN = tuple(sorted(ALIASES.values()))
+#: The OpenAI models a core reviewer may run through the Codex CLI. These are
+#: the ids Codex 0.180.0's own bundled catalog offers a person to choose from:
+#: ``codex debug models --bundled``, the rows whose ``visibility`` is ``list``.
+#: The installed Codex's catalog is asked again before a run starts, so an id
+#: that version has dropped is refused there. No short names: one would be a
+#: guess about which model a person meant.
+OPENAI = ('gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol',
+          'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra',
+          'gpt-5.6-luna', 'gpt-5.5')
 
 DEFAULT_REVIEWER_MODELS = ('claude-sonnet-5-6', 'claude-opus-5-6')
 #: How many core reviewers a run has when the caller does not say: one reading
@@ -352,6 +363,11 @@ def allowlist(environ=None, project=None, files=None):
     return frozenset(allowed) if allowed else None
 
 
+def is_openai(model):
+    """Whether a model is one Codex runs rather than Claude Code."""
+    return normalize(model) in OPENAI
+
+
 def available(model, allowed=None):
     """Whether one model can be asked for: by the allowlist, or by being known."""
     full = normalize(model)
@@ -367,23 +383,34 @@ def problems(assignment, allowed=None):
     have run and the flag that changes it, and does not have to work out which
     of several settings put that model there.
 
-    There are two refusals and they are not the same thing. A name this version
-    of the plugin does not know is not a model anybody's login was asked about
-    — only the four in :data:`KNOWN` are named here, by alias or by full id —
-    and saying it was unavailable on the login would send a reader to their
-    settings over a misspelling. A known model that an ``availableModels``
-    allowlist leaves out is the login refusing it.
+    There are three refusals and they are not the same thing. A name this
+    version of the plugin does not know is not a model anybody's login was
+    asked about — only :data:`KNOWN`, by alias or by full id, and
+    :data:`OPENAI` are named here — and saying it was unavailable on the login
+    would send a reader to their settings over a misspelling. A known model
+    that an ``availableModels`` allowlist leaves out is the login refusing it.
+    An OpenAI model on any slot but a core reviewer's is one this package does
+    not run there: the reader needs the page images its tools return, which
+    Codex does not say reach the model, and the others have not been tried.
+    That allowlist is Claude Code's, so it says nothing about an OpenAI model.
     """
     lines = []
     for slot, model in assignment.items():
+        role = role_of(slot)
+        full = normalize(model)
+        if is_openai(full):
+            if role != 'core':
+                lines.append(f'{slot} would run {full}, and an OpenAI model can only be a core '
+                             f'reviewer; change it with {FLAG[role]} (no model was run)')
+            continue
         if available(model, allowed):
             continue
-        flag = FLAG[role_of(slot)]
-        full = normalize(model)
+        flag = FLAG[role]
         if full not in KNOWN:
+            also = (f', or through Codex {", ".join(OPENAI)}' if role == 'core' else '')
             lines.append(f'{slot} would run {full}, which is not a model this version knows '
                          f'(known: {", ".join(KNOWN)}, or their aliases '
-                         f'{", ".join(sorted(ALIASES))}); change it with {flag} '
+                         f'{", ".join(sorted(ALIASES))}{also}); change it with {flag} '
                          '(no model was run)')
         else:
             lines.append(f'{slot} would run {full}, which the availableModels allowlist in this '

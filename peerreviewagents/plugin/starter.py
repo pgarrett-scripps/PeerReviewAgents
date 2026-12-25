@@ -46,7 +46,7 @@ from ..names import COMPLETE_STATUSES, FINDING_SCHEMA_VERSION, TOKEN_FIELDS
 from . import claude_code, orchestrator
 from . import models as model_plan
 from . import runner as agent_runner
-from .claude_code import ClaudeCodeRunner
+from .routing import RoutingRunner
 from .server import (
     ARMS,
     CITATION_WORKERS,
@@ -174,6 +174,7 @@ def recorder_row(panel):
     read as an agent that ran.
     """
     return {'label': 'recorder', 'slot': 'recorder', 'attempt': 1, 'agent': 'recorder',
+            'program': 'peerreview',
             'observed_tokens': 0,
             # Zero rather than absent, and zero in every unit: no session ran
             # for this slot, so there is nothing to not record.
@@ -204,6 +205,7 @@ def agent_rows(budget, panel=None):
         rows.append(recorder_row(panel))
     return [{'label': row['label'],
              'agentType': row['agent'],
+             'program': row.get('program') or None,
              'attempt': row['attempt'],
              'tokens': row['observed_tokens'],
              **{field: row.get(field) for field in TOKEN_FIELDS},
@@ -239,6 +241,7 @@ def write_usage(review, rows):
                                      **{field: row.get(field) or 0
                                         for field in TOKEN_FIELDS},
                                      'tool_calls': row.get('tool_calls') or 0,
+                                     'program': row.get('program') or None,
                                      'model': row.get('model') or None,
                                      # The runner's own word for how it ended,
                                      # and the sentence it left with it.
@@ -334,6 +337,8 @@ def finish(review, status, reason, budget, wall, result=None, panel=None, runner
         'per_run_token_ceiling': budget.per_run,
         'claude_code_version': claude_version() or os.environ.get('PEERREVIEW_CLAUDE_VERSION'),
         'runner': runner.describe() if runner is not None else None,
+        # Every program this run's agents could be started in, with its version.
+        'programs': runner.programs() if runner is not None else {},
         # What the Read stage did, from the panel rather than from `result`: a
         # run that blocked after the read has no result at all, and whether the
         # reader failed — the draft sealed as the converter read it, over the
@@ -424,8 +429,12 @@ def failures_line(budget):
 
 
 def runner_for(runner=None):
-    """What runs the agents: Claude Code unless a caller brought its own."""
-    return runner if runner is not None else ClaudeCodeRunner()
+    """What runs the agents, unless a caller brought its own.
+
+    Claude Code, for every agent whose model is not one of OpenAI's: see
+    :mod:`peerreviewagents.plugin.routing`.
+    """
+    return runner if runner is not None else RoutingRunner()
 
 
 def runner_missing(runner):
@@ -450,7 +459,8 @@ def refuse_models(runner, wanted):
     A runner that is not installed at all is not refused here. Nothing is wrong
     with what the caller asked for, so that run is opened, identified and
     marked blocked at start-up like any other run that could not begin — see
-    :func:`conduct`.
+    :func:`conduct`. Anything else the runner says is still refused, so what is
+    wrong with one reviewer's model is not hidden behind Claude Code missing.
 
     A name no version of this package knows is the one refusal the runner is
     never asked about. It is a misspelling, not a login, and a machine with no
@@ -462,9 +472,8 @@ def refuse_models(runner, wanted):
     unknown = model_plan.problems(dict(wanted))
     if unknown:
         raise ValueError('; '.join(unknown))
-    if runner_missing(runner):
-        return
-    problems = runner.unavailable(dict(wanted))
+    missing = runner_missing(runner)
+    problems = [line for line in runner.unavailable(dict(wanted)) if str(line) != missing]
     if problems:
         raise ValueError('; '.join(problems))
 
@@ -584,7 +593,7 @@ def review(pdf, out, reviewers=model_plan.DEFAULT_REVIEWERS, arm=DEFAULT_ARM,
     rather than saying nothing about it. An arm that runs no specialists is
     refused, because that lane is a specialist.
 
-    ``runner`` is what runs one agent — :class:`ClaudeCodeRunner` by default,
+    ``runner`` is what runs one agent — :func:`runner_for` picks the default —
     and a scripted runner in the tests, which is how the whole panel is
     exercised without a model. ``watch`` is called with each phase, tool call
     and line the run says about itself, for a caller showing progress.
@@ -785,7 +794,8 @@ def build_parser(prog='peerreview review'):
                         help='no literature after this date counts against the paper')
     parser.add_argument('--reviewer-models', default=None, metavar='A,B,C',
                         help='the models the core reviewers are drawn from, in order; '
-                             'reviewer i runs the i-th, wrapping round (default: '
+                             'reviewer i runs the i-th, wrapping round; an OpenAI model id '
+                             'is run through the Codex CLI (default: '
                              + ', '.join(model_plan.DEFAULT_REVIEWER_MODELS) + ')')
     parser.add_argument('--specialist-model', default=None, metavar='MODEL',
                         help='the model every specialist runs (default: '

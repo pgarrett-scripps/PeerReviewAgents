@@ -495,9 +495,8 @@ def test_the_runner_owns_the_question_and_a_missing_runner_is_not_a_refusal():
 
         def unavailable(self, models):
             self.asked.append(dict(models))
-            if not models:
-                return [self.nothing_runs] if self.nothing_runs else []
-            return list(self.refused)
+            here = [self.nothing_runs] if self.nothing_runs else []
+            return here + (list(self.refused) if models else [])
 
     known = starter.model_plan.ALIASES['opus']
     picky = Asked(refused=[f'{known} is not on this login'])
@@ -508,11 +507,14 @@ def test_the_runner_owns_the_question_and_a_missing_runner_is_not_a_refusal():
         'asked with no models first, because that question is not about the plan'
     assert starter.runner_missing(picky) == ''
 
-    missing = Asked(nothing_runs=claude_code.MISSING_CLAUDE,
-                    refused=[f'{known} cannot be run'])
+    missing = Asked(nothing_runs=claude_code.MISSING_CLAUDE)
     assert starter.refuse_models(missing, {'core-1': known}) is None
-    assert missing.asked == [{}], 'a runner that runs nothing is not asked about the plan'
     assert starter.runner_missing(missing) == claude_code.MISSING_CLAUDE
+    both = Asked(nothing_runs=claude_code.MISSING_CLAUDE, refused=[f'{known} cannot be run'])
+    with pytest.raises(ValueError) as refused:
+        starter.refuse_models(both, {'core-1': known})
+    assert str(refused.value) == f'{known} cannot be run', \
+        'what is wrong with the plan is not hidden behind a missing harness'
 
     before = list(missing.asked)
     with pytest.raises(ValueError) as typo:
@@ -528,7 +530,9 @@ def test_the_runner_owns_the_question_and_a_missing_runner_is_not_a_refusal():
 
 
 def test_the_runner_is_claude_code_unless_a_caller_brings_its_own():
-    assert isinstance(starter.runner_for(), claude_code.ClaudeCodeRunner)
+    default = starter.runner_for()
+    assert isinstance(default.claude, claude_code.ClaudeCodeRunner)
+    assert default.uses_codex is False, 'nothing looks for Codex until a plan names its models'
     scripted = agent_runner.ScriptedRunner()
     assert starter.runner_for(scripted) is scripted
     assert scripted.remote is False, 'its agents are in this process; no server on the wire'
@@ -580,9 +584,9 @@ def test_the_exit_code_says_whether_anything_was_spent():
 
 
 def test_nothing_in_the_starter_needs_codex_or_a_key():
-    """The key and the subscription login are the runner's business now."""
+    """The key, the login and which program runs a model are the runner's business."""
     source = Path(starter.__file__).read_text(encoding='utf-8')
-    assert 'codex' not in source.lower()
+    assert 'import codex' not in source and 'CodexRunner' not in source
     assert 'ANTHROPIC_API_KEY' not in source
     assert 'ANTHROPIC_AUTH_TOKEN' not in source
     assert os.environ.get('PEERREVIEW_PLUGIN_RUN') is None

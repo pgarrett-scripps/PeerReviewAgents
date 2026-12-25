@@ -219,6 +219,21 @@ the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **A core reviewer can run on an OpenAI model, through the Codex CLI.** Name one
+  in `--reviewer-models`, for example `sonnet,gpt-6.3-astra`. Claude Code stays
+  the default for everything, and a run that names no OpenAI model neither needs
+  nor looks for `codex`. The reader, the specialists, the citation workers and
+  the editor are refused one before anything is written, and so is a run where
+  Codex is missing. **It has not been checked against a live model.** A built-in
+  Codex tool seen in the session's output stops and fails that reviewer, which
+  detects it and does not prevent it. The token ceiling cannot stop a Codex
+  session midway, so `--timeout` bounds it, and the model that ran is reported
+  as unverified because Codex never names it. See
+  [A core reviewer on an OpenAI model](docs/INTEGRATIONS.md#a-core-reviewer-on-an-openai-model).
+- **Each agent's row says which program ran it.** `program` is on the rows of
+  `runtime.json`, `usage.jsonl` and `read_run`'s `agents`, the report's agents
+  table has a "Run by" column, and `runtime['programs']` holds the versions. A
+  run from before this says `not recorded`.
 - **The citations lane can be run with no network from a scripted call.**
   `offline=True` on `scripted_review` hands that run — and only that run — an
   opener that fails every request the way a machine with no route out fails, so
