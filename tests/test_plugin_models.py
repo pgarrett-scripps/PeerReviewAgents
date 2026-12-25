@@ -81,7 +81,7 @@ def test_the_default_panel_is_two_general_reviewers_everywhere(tmp_path):
     planned = models_of(opened(tmp_path))
     assert {slot: planned[slot] for slot in planned if slot.startswith('core-')} == {
         'core-1': SONNET, 'core-2': OPUS}
-    assert planned['editor'] == FABLE
+    assert planned['editor'] == OPUS
     assert all(planned[f'spec-{track}'] == SONNET for track in srv.SPECIALIST_TRACKS)
     assert len(srv.SPECIALIST_TRACKS) == 6
     assert planned['cite-1'] == HAIKU
@@ -89,7 +89,8 @@ def test_the_default_panel_is_two_general_reviewers_everywhere(tmp_path):
 
 def test_the_specialists_and_the_editor_have_their_own_defaults():
     assignment = model_plan.assign(('spec-stats', 'spec-citations', 'editor'))
-    assert assignment == {'spec-stats': SONNET, 'spec-citations': SONNET, 'editor': FABLE}
+    assert assignment == {'spec-stats': SONNET, 'spec-citations': SONNET, 'editor': OPUS}
+    assert model_plan.assign(('editor',), editor='fable') == {'editor': FABLE}, 'still a choice'
 
 
 def test_the_recorder_is_given_no_model_even_when_it_is_named():
@@ -100,7 +101,7 @@ def test_the_recorder_is_given_no_model_even_when_it_is_named():
     every row downstream, as a model that read the paper.
     """
     assert model_plan.assign(('recorder',)) == {}
-    assert model_plan.assign(('editor', 'recorder')) == {'editor': FABLE}
+    assert model_plan.assign(('editor', 'recorder')) == {'editor': OPUS}
     assert model_plan.role_of('recorder') == '', 'not a core reviewer by fall-through'
 
 
@@ -123,7 +124,7 @@ def test_an_empty_choice_is_not_a_choice():
     assert model_plan.parse_list('') == ()
     assert model_plan.parse_list(None) == ()
     assert model_plan.assign(('core-1',), reviewers='')['core-1'] == SONNET
-    assert model_plan.assign(('editor',), editor='  ')['editor'] == FABLE
+    assert model_plan.assign(('editor',), editor='  ')['editor'] == OPUS
 
 
 def test_an_empty_entry_inside_a_list_is_refused_rather_than_dropped():
@@ -227,7 +228,7 @@ def test_an_allowlist_in_the_settings_decides_what_is_available(tmp_path, monkey
     assert model_plan.available(SONNET, allowed) and model_plan.available('haiku', allowed)
     assert model_plan.available(OPUS, allowed), 'every file that names a model counts'
     assert not model_plan.available(FABLE, allowed), 'a model no file names is not available'
-    lines = model_plan.problems(model_plan.assign(('editor',)), allowed)
+    lines = model_plan.problems(model_plan.assign(('editor',), editor='fable'), allowed)
     assert len(lines) == 1 and FABLE in lines[0] and '--editor-model' in lines[0]
 
     nothing = model_plan.allowlist(environ={'HOME': str(tmp_path / 'empty')},
@@ -299,7 +300,7 @@ def test_ingest_settles_the_models_and_hands_back_each_full_id(tmp_path):
         # a batch of use rows against a stored passage is the cheap model's job.
         **{f'cite-{index}': HAIKU for index in range(1, srv.CITATION_WORKERS + 1)},
         # No recorder: the one slot that starts no session has no model.
-        'editor': FABLE}
+        'editor': OPUS}
     assert all(set(row) == {'slot', 'model'} for row in answer['models']), 'and no alias'
 
 
@@ -379,7 +380,7 @@ def test_a_blank_variable_leaves_the_defaults_alone(tmp_path, monkeypatch):
     monkeypatch.setenv('PEERREVIEW_EDITOR_MODEL', '   ')
     assignment = models_of(opened(tmp_path, reviewers=2))
     assert [assignment['core-1'], assignment['core-2']] == [SONNET, OPUS]
-    assert assignment['editor'] == FABLE
+    assert assignment['editor'] == OPUS
 
 
 def test_ingest_refuses_an_unavailable_model_before_importing_anything(tmp_path):
@@ -434,7 +435,7 @@ def test_a_second_caller_asking_for_other_models_is_not_attached_to_this_run(tmp
     assert 'reader' in reader['request_rejected'], 'every slot, not only the reviewers'
 
     same = srv.ingest(str(FIXTURE), str(tmp_path / 'run'), reviewers=2,
-                      reviewer_models=[SONNET, OPUS], editor_model='fable')
+                      reviewer_models=[SONNET, OPUS], editor_model='opus')
     assert same['attached'] is True, 'the same models are the same run'
 
 
@@ -461,7 +462,7 @@ def test_the_run_folder_says_which_model_each_slot_was_asked_to_run(tmp_path):
     assert manifest['plan']['models'] == protocol['models']
 
     reading = read_run(review)
-    assert reading['identity']['models']['editor'] == FABLE
+    assert reading['identity']['models']['editor'] == OPUS
     assert reading['identity']['reviewer_models'] == [SONNET, OPUS]
 
 

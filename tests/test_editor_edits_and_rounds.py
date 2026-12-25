@@ -376,6 +376,20 @@ def test_ranks_with_a_tie_or_a_gap_refuse_the_close(tmp_path):
     assert close_the_review(editor)['accepted'] is True
 
 
+# -- the grouping rule -----------------------------------------------------
+
+
+def test_the_editor_is_told_to_group_small_faults_and_only_small_ones():
+    """The rule is prose, so what is held is its limits and the rules it cites."""
+    text = ' '.join(agent_pack.definition('editor').instructions.split())
+    rule = text.split('6. **Minor findings the authors would fix in one go are one issue.**')[1]
+    rule = rule.split('## Submitting the issues')[0]
+    assert 'Name every fault in the `statement`' in rule
+    assert 'Never put a major or moderate problem in such a group' in rule
+    assert 'never join two different scientific problems' in rule
+    assert '`rebuttal_quote`' in rule and '`computed`' in rule
+
+
 # -- the turn cap and the call budget --------------------------------------
 
 

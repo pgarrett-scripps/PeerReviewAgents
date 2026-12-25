@@ -55,7 +55,7 @@ comparison.
 The two default core reviewers run on different models, and that is the design:
 three reviewers on one model caught no more than one did. Reviewer *i* takes the
 *i*-th model of the list, wrapping round, so one reviewer is Sonnet, two are
-Sonnet and Opus, and a third is Sonnet again. The specialists are Sonnet, the editor in chief is Fable, and `revision-1` keeps `core-1`'s model
+Sonnet and Opus, and a third is Sonnet again. The specialists are Sonnet, the editor in chief is Opus, and `revision-1` keeps `core-1`'s model
 because it is `core-1` revising its own findings.
 
 Report the models the run returns rather than naming them from here, and if it

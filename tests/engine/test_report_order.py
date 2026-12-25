@@ -42,7 +42,7 @@ def protocol(run, editor=True, ran_as='claude-sonnet-5-6'):
                          'assigned_model': 'claude-sonnet-5-6', 'model': ran_as}}
     if editor:
         agents['editor'] = {'role': 'editor', 'track': 'editor', 'attempt': 1, 'tool_calls': 3,
-                            'assigned_model': 'claude-fable-5-2', 'model': 'claude-fable-5-2'}
+                            'assigned_model': 'claude-opus-5-6', 'model': 'claude-opus-5-6'}
     write(run / 'protocol.json', {
         'arm': 'full-two-track' if editor else 'reviewers-only', 'paper_id': 'p1',
         'reviewers': 1, 'agents': agents,

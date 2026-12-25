@@ -14,7 +14,7 @@ place that decides which:
   also be given an OpenAI model (:data:`OPENAI`), which the Codex CLI runs.
   None is in the default list.
 * **Specialists** are one model, ``claude-sonnet-5-6``.
-* **The editor** is ``claude-fable-5-2``.
+* **The editor** is ``claude-opus-5-6``.
 * **The recorder** has no model and is not in here at all: it is a slot in the
   plan, but its work happens in the command's own process, so there is nothing
   to choose and nothing to refuse for it.
@@ -93,7 +93,7 @@ DEFAULT_SPECIALIST_MODEL = 'claude-sonnet-5-6'
 #: can detect. It is one pass over one paper, so it is also the one place where
 #: paying for the better reader is cheapest.
 DEFAULT_READER_MODEL = 'claude-sonnet-5-6'
-DEFAULT_EDITOR_MODEL = 'claude-fable-5-2'
+DEFAULT_EDITOR_MODEL = 'claude-opus-5-6'
 #: There is no recorder model. The recorder's work — ``ingest``, the reports,
 #: the ledger it writes at the end — is done in the command's own process, with
 #: no session and no model behind it, so the slot has no model to choose and

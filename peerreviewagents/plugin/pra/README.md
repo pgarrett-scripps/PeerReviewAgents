@@ -104,7 +104,7 @@ ordered list, wrapping round:
 | `revision-1` | `core-1`'s model: it is `core-1` revising its own findings | `--reviewer-models` |
 | `spec-*` | `claude-sonnet-5-6` | `--specialist-model` |
 | `cite-1`, `cite-2`, … | `claude-haiku-5-5` | `--citation-workers N`, `--citation-worker-model` |
-| `editor` | `claude-fable-5-2` | `--editor-model` |
+| `editor` | `claude-opus-5-6` | `--editor-model` |
 
 So one reviewer is Sonnet, the default two are Sonnet and Opus, and a third is
 Sonnet again. The `recorder` slot has no model: its work is done in this process, by the
@@ -275,8 +275,10 @@ of the table was finished.
 
 One issue per problem, submitted in batches of at most twelve: a short name, a
 severity, a category, a rank, a one-paragraph statement, and the findings it
-holds as its members. Every stored finding has to belong to an issue, the ranks
-have to be exactly 1..N over the required changes, and the escalations each
+holds as its members. Minor findings the authors would fix in one go, such as
+presentation faults in one figure, are one issue whose statement names each
+fault; nothing in the code groups them. Every stored finding has to belong to an
+issue, the ranks have to be exactly 1..N over all the issues, and the escalations each
 need a ruling by name. Nothing is capped and nothing is hidden — major and
 moderate are the required changes, minor are the suggestions. The verdict is
 two axes in words, never a number.
